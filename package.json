@@ -13,14 +13,22 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "dist": "electron-vite build && electron-builder --linux AppImage",
-    "postinstall": "electron-rebuild -f -w better-sqlite3"
+    "postinstall": "electron-rebuild -f -w better-sqlite3",
+    "test": "vitest run"
   },
   "build": {
     "appId": "com.dmapp",
     "productName": "DMApp",
-    "directories": { "output": "release" },
-    "files": ["out/**", "package.json"],
-    "asarUnpack": ["**/*.node"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
     "linux": {
       "target": "AppImage",
       "category": "Utility"
@@ -47,6 +55,7 @@
     "electron-builder": "^26.0.0",
     "electron-vite": "^4.0.0",
     "typescript": "^5.8.0",
-    "vite": "^7.0.0"
+    "vite": "^7.0.0",
+    "vitest": "5.1.2"
   }
 }

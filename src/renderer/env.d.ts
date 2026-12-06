@@ -7,6 +7,9 @@ import type {
   GalleryScan,
   CanonFact,
   ChatMessage,
+  CombatCommit,
+  CombatEvent,
+  CombatState,
   DbNpc,
   Hook,
   LootItem,
@@ -78,6 +81,10 @@ export interface DmApi {
   listAssets(campaign: string): Promise<AssetScan>
   listGallery(campaign: string): Promise<GalleryScan>
   monsterToMarkdown(m: MonsterStatblock): Promise<string>
+  loadActiveCombat(campaign: string, fileRel: string): Promise<CombatState | null>
+  getCombatEvents(combatId: string, limit?: number): Promise<CombatEvent[]>
+  commitCombat(commit: CombatCommit): Promise<boolean>
+  deleteCombat(combatId: string): Promise<boolean>
   logRoll(entry: {
     expression: string
     total: number

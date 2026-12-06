@@ -22,6 +22,10 @@ import {
   listMonsters,
   listNpcs,
   listRelations,
+  commitCombat,
+  deleteCombat,
+  getActiveCombat,
+  getCombatEvents,
   saveMonster,
   setCanonStatus,
   setHookStatus,
@@ -31,7 +35,14 @@ import {
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { scanAssets } from './assets'
-import type { AppSettings, ChatMessage, CanonFact, DbNpc, LootItem } from '../shared/types'
+import type {
+  AppSettings,
+  ChatMessage,
+  CanonFact,
+  CombatCommit,
+  DbNpc,
+  LootItem
+} from '../shared/types'
 
 const watchers = new Map<string, FSWatcher>()
 
@@ -234,6 +245,18 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('monster:toMarkdown', (_e, m: Parameters<typeof monsterToMarkdown>[0]) =>
     monsterToMarkdown(m)
   )
+  ipcMain.handle('combat:loadActive', (_e, campaign: string, fileRel: string) =>
+    getActiveCombat(campaign, fileRel)
+  )
+  ipcMain.handle('combat:events', (_e, combatId: string, limit?: number) => getCombatEvents(combatId, limit))
+  ipcMain.handle('combat:commit', (_e, commit: CombatCommit) => {
+    commitCombat(commit)
+    return true
+  })
+  ipcMain.handle('combat:delete', (_e, combatId: string) => {
+    deleteCombat(combatId)
+    return true
+  })
   ipcMain.handle('rolls:log', (_e, entry: { expression: string; total: number; detail: string; label: string }) => {
     getDb()
       .prepare('INSERT INTO roll_log (expression, total, detail, label) VALUES (?, ?, ?, ?)')

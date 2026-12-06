@@ -3,6 +3,9 @@ import type {
   AppSettings,
   CanonFact,
   ChatMessage,
+  CombatCommit,
+  CombatEvent,
+  CombatState,
   DbNpc,
   Hook,
   LootItem,
@@ -73,6 +76,14 @@ const api = {
   listAssets: (campaign: string) => ipcRenderer.invoke('assets:list', campaign),
   listGallery: (campaign: string) => ipcRenderer.invoke('gallery:list', campaign),
   monsterToMarkdown: (m: MonsterStatblock) => ipcRenderer.invoke('monster:toMarkdown', m),
+  loadActiveCombat: (campaign: string, fileRel: string): Promise<CombatState | null> =>
+    ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
+  getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>
+    ipcRenderer.invoke('combat:events', combatId, limit),
+  commitCombat: (commit: CombatCommit): Promise<boolean> =>
+    ipcRenderer.invoke('combat:commit', commit),
+  deleteCombat: (combatId: string): Promise<boolean> =>
+    ipcRenderer.invoke('combat:delete', combatId),
   logRoll: (entry: { expression: string; total: number; detail: string; label: string }) =>
     ipcRenderer.invoke('rolls:log', entry)
 }

@@ -29,12 +29,16 @@ export interface DocMonsterRef {
   name: string
   /** AIDEDD slug hint (English name / "reskin X"), undefined if not resolvable */
   slug?: string
-  /** count from encounter tables like "4× Skeleton" */
+  /** legacy aggregate count from encounter tables like "4× Skeleton" */
   count?: number
-  /** h2 anchor of the section the monster was detected in */
+  /** legacy first h2 anchor of the section the monster was detected in */
   sectionAnchor?: string
+  /** precise encounter table mentions, kept separate from statblock headings */
+  encounters?: { count: number; sectionAnchor: string }[]
   /** anchor of the monster's own statblock heading (`## X — AideDD 2014`), if present */
   anchor?: string
+  /** anchor of an explicit generated AideDD statblock section, if present */
+  statblockAnchor?: string
 }
 
 export interface DocScene {
@@ -165,6 +169,79 @@ export interface MonsterSectionItem {
 export interface MonsterSection {
   title: string
   items: MonsterSectionItem[]
+}
+
+// ---- combat tracker ----
+
+export type CombatStatus = 'setup' | 'active' | 'finished'
+export type CombatantKind = 'pc' | 'npc' | 'monster'
+
+export interface Combatant {
+  id: string
+  kind: CombatantKind
+  name: string
+  initiative: number | null
+  dexMod: number
+  ac?: number
+  maxHp: number
+  hp: number
+  tempHp: number
+  conditions: string[]
+  concentration: string | null
+  reactionUsed: boolean
+  defeated: boolean
+  monsterSlug?: string
+  sourceAnchor?: string
+  /** snapshot used for actions; independent of later cache updates */
+  statblock?: MonsterStatblock
+  note?: string
+  sortOrder: number
+}
+
+export interface CombatState {
+  id: string
+  campaign: string
+  fileRel: string
+  name: string
+  status: CombatStatus
+  round: number
+  activeId: string | null
+  combatants: Combatant[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type CombatEventKind =
+  | 'combat-start'
+  | 'combat-end'
+  | 'round-start'
+  | 'turn-start'
+  | 'attack'
+  | 'damage'
+  | 'heal'
+  | 'hp'
+  | 'condition'
+  | 'concentration'
+  | 'reaction'
+  | 'system'
+
+export interface CombatEvent {
+  id?: number
+  combatId: string
+  campaign: string
+  fileRel: string
+  round: number
+  kind: CombatEventKind
+  actor?: string
+  target?: string
+  text: string
+  dataJson?: string
+  ts?: string
+}
+
+export interface CombatCommit {
+  state: CombatState
+  events: Omit<CombatEvent, 'id' | 'ts'>[]
 }
 
 // ---- Gemini asset inventory ----
