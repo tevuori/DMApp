@@ -140,6 +140,39 @@ export interface LootItem {
   created_at: string
 }
 
+// ---- live session log ----
+
+export type SessionEventKind =
+  | 'note'
+  | 'roll'
+  | 'monster_kill'
+  | 'loot_add'
+  | 'loot_status'
+  | 'npc_status'
+
+export type ManualSessionEventKind = Extract<SessionEventKind, 'note' | 'monster_kill'>
+
+export interface SessionRun {
+  id: number
+  campaign: string
+  file_rel: string
+  title: string
+  started_at: string
+  ended_at: string | null
+}
+
+export interface SessionEvent {
+  id: number
+  session_id: number
+  campaign: string
+  kind: SessionEventKind
+  text: string
+  /** JSON object with structured details for recap generation */
+  data: string
+  /** SQLite UTC timestamp */
+  ts: string
+}
+
 // ---- AIDEDD monster statblock ----
 
 export interface DamagePart {

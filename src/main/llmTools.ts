@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'fs'
 import { resolveInWorkspace, searchLore } from './campaigns'
 import { insertAfterHeading } from './sections'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
-import { addCanon, addHook, addLoot, getDb, getMonster, saveMonster } from './db'
+import { addCanon, addHook, addLoot, getMonster, recordRoll, saveMonster } from './db'
 
 export interface AgentCtx {
   campaignId?: string | null
@@ -259,9 +259,12 @@ export async function execTool(
       const total = rolls.reduce((a, b) => a + b, 0) + mod
       const detail = `[${rolls.join(', ')}]${mod ? ` ${mod > 0 ? '+' : ''}${mod}` : ''}`
       const label = str('label')
-      getDb()
-        .prepare('INSERT INTO roll_log (expression, total, detail, label) VALUES (?, ?, ?, ?)')
-        .run(`${count}d${sides}${mod ? (mod > 0 ? `+${mod}` : mod) : ''}`, total, detail, label)
+      recordRoll({
+        expression: `${count}d${sides}${mod ? (mod > 0 ? `+${mod}` : mod) : ''}`,
+        total,
+        detail,
+        label
+      })
       actions.push(`🎲 ${count}d${sides} = ${total}`)
       return `Hod ${count}d${sides}${mod ? ` ${mod > 0 ? '+' : ''}${mod}` : ''}: ${detail} = **${total}**${label ? ` (${label})` : ''}`
     }

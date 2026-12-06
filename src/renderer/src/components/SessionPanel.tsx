@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { DocMeta, DocScene, Hook } from '../../../shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { DocMeta, DocScene, Hook, SessionRun } from '../../../shared/types'
+import { SessionLog } from './SessionLog'
+import { parseRecapDraft, serializeSessionEvents, type RecapDraft } from '../lib/sessionRecap'
 
 interface Props {
   campaignId: string | null
@@ -105,6 +107,48 @@ export function SessionPanel({
 
   const elapsedSec = Math.floor(elapsed / 1000)
 
+  // ---- live session lifecycle ----
+  const [activeSession, setActiveSession] = useState<SessionRun | null>(null)
+  const [recapSession, setRecapSession] = useState<SessionRun | null>(null)
+  const [sessionError, setSessionError] = useState('')
+
+  const refreshSessions = useCallback(async (): Promise<void> => {
+    const active = await window.api.getActiveSession()
+    setActiveSession(active)
+    if (!campaignId) {
+      setRecapSession(null)
+      return
+    }
+    const recent = await window.api.listRecentSessions(campaignId, fileRel ?? undefined, 10)
+    const latestEnded = recent.find((s) => s.ended_at)
+    setRecapSession(latestEnded ?? null)
+  }, [campaignId, fileRel])
+
+  useEffect(() => {
+    void refreshSessions()
+  }, [refreshSessions])
+
+  const startSessionLog = useCallback(async (): Promise<SessionRun | null> => {
+    if (!campaignId) return null
+    const existing = await window.api.getActiveSession()
+    if (existing) {
+      setActiveSession(existing)
+      return existing
+    }
+    const title = fileRel
+      ? (fileRel.split('/').pop()?.replace(/\.md$/i, '') ?? fileRel)
+      : 'Session'
+    const res = await window.api.startSession(campaignId, fileRel ?? '', title)
+    if (!res.ok) {
+      setSessionError(res.error)
+      return null
+    }
+    setSessionError('')
+    const created = await window.api.getActiveSession()
+    setActiveSession(created)
+    return created
+  }, [campaignId, fileRel])
+
   const toggle = (anchor: string): void => {
     setChecked((prev) => {
       const next = { ...prev }
@@ -115,11 +159,19 @@ export function SessionPanel({
     })
   }
 
+  const pauseTimer = (): void => {
+    if (running) {
+      accumulated.current += Date.now() - startedAt.current
+      setElapsed(accumulated.current)
+    }
+    setRunning(false)
+  }
+
   const toggleTimer = (): void => {
     if (running) {
-      accumulated.current = elapsed
-      setRunning(false)
+      pauseTimer()
     } else {
+      void startSessionLog()
       startedAt.current = Date.now()
       setRunning(true)
     }
@@ -128,6 +180,16 @@ export function SessionPanel({
     accumulated.current = 0
     setElapsed(0)
     setRunning(false)
+  }
+
+  const endSessionLog = async (): Promise<void> => {
+    const active = await window.api.getActiveSession()
+    if (!active) return
+    await window.api.endSession(active.id)
+    pauseTimer()
+    setActiveSession(null)
+    setShowDebrief(true)
+    await refreshSessions()
   }
   const mm = String(Math.floor(elapsed / 60000)).padStart(2, '0')
   const ss = String(Math.floor((elapsed % 60000) / 1000)).padStart(2, '0')
@@ -164,33 +226,111 @@ export function SessionPanel({
   const [dbBusy, setDbBusy] = useState(false)
   const [dbOut, setDbOut] = useState('')
   const [dbNotice, setDbNotice] = useState('')
+  const [parsedRecap, setParsedRecap] = useState<RecapDraft | null>(null)
+  const [selectedCanon, setSelectedCanon] = useState<Set<number>>(new Set())
+  const [selectedHooks, setSelectedHooks] = useState<Set<number>>(new Set())
+
+  const activeCurrentSession =
+    activeSession && activeSession.campaign === campaignId && activeSession.file_rel === (fileRel ?? '')
+      ? activeSession
+      : null
+  const recapTarget = activeCurrentSession ?? recapSession
+  const recapSessionName =
+    recapTarget?.title || (fileRel ? (fileRel.split('/').pop() ?? fileRel) : recapTarget?.file_rel || '')
 
   const genDebrief = async (): Promise<void> => {
     if (dbBusy || !campaignId) return
     setDbBusy(true)
     setDbOut('')
+    setDbNotice('')
+    setParsedRecap(null)
+    const events = recapTarget ? await window.api.listSessionEvents(recapTarget.id) : []
+    const liveLog = events.length && recapTarget
+      ? serializeSessionEvents(events, recapTarget.started_at, 12000)
+      : 'Žádný live log — použij hlavně doplňující ruční poznámky.'
     const facts = await window.api.listCanon(campaignId)
     const canon = facts.filter((f) => f.status === 'confirmed').map((f) => `- ${f.fact}`).join('\n')
     const res = await window.api.llmChat([
       {
         role: 'system',
         content:
-          'Jsi asistent DM. Z poznámek po session napiš sekci "Potvrzený stav po session N" ' +
-          'pro další session dokument — česky, styl: odrážky krátkých potvrzených faktů ' +
-          '(co se stalo, co hráči vědí, co nese loot, otevřené vlákna). ' +
-          'Bez omáčky, přímo vložitelné markdown odrážky.\n\n' +
+          'Jsi český asistent DM. Z chronologického live logu session vytvoř stručný, faktický souhrn. ' +
+          'Výstup musí mít přesně tyto tři markdown H2 sekce v tomto pořadí:\n' +
+          '## Recap\n## Canon návrhy\n## Hooky na příště\n\n' +
+          'Recap: stručné věty/odrážky o průběhu. Canon návrhy: jen atomické trvalé fakty, které DM může potvrdit; ' +
+          'nic neprezentuj jako automaticky potvrzené. Hooky: konkrétní otevřené možnosti na příští session. ' +
+          'Nerozporuj potvrzený kanon. Bez omáčky mimo tyto sekce.\n\n' +
           (canon ? `KANON (nerozporovat):\n${canon}\n\n` : '') +
           (docContent ? `Dokument session (kontext):\n${docContent.slice(0, 30000)}` : '')
       },
       {
         role: 'user',
         content:
-          `Co se stalo:\n${dbHappened || '—'}\n\nLoot / rozdělení:\n${dbLoot || '—'}` +
-          `\n\nHráčský feedback / dojmy:\n${dbFeedback || '—'}`
+          `LIVE LOG (chronologicky, čas od začátku session; JSON na konci řádků je strukturovaná data):\n${liveLog}\n\n` +
+          `Doplňující poznámky / věci mimo log:\n${dbHappened || '—'}\n\n` +
+          `Loot poznámky / rozdělení:\n${dbLoot || '—'}\n\n` +
+          `Hráčský feedback / dojmy:\n${dbFeedback || '—'}`
       }
     ])
     setDbBusy(false)
     setDbOut(res.ok ? res.content : `⚠ ${res.error}`)
+    if (res.ok) {
+      const parsed = parseRecapDraft(res.content)
+      setParsedRecap(parsed)
+      setSelectedCanon(new Set(parsed.canon.map((_, i) => i)))
+      setSelectedHooks(new Set(parsed.hooks.map((_, i) => i)))
+    }
+  }
+
+  const toggleInSet = (
+    setter: React.Dispatch<React.SetStateAction<Set<number>>>,
+    index: number
+  ): void => {
+    setter((prev) => {
+      const next = new Set(prev)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+  }
+
+  const writeSelectedCanon = async (): Promise<void> => {
+    if (!campaignId || !parsedRecap || selectedCanon.size === 0) return
+    let written = 0
+    for (const index of [...selectedCanon].sort((a, b) => a - b)) {
+      const fact = parsedRecap.canon[index]
+      if (!fact) continue
+      await window.api.addCanon({
+        campaign: campaignId,
+        session: recapSessionName,
+        fact,
+        status: 'proposed',
+        source: 'session-log'
+      })
+      written++
+    }
+    setParsedRecap((prev) =>
+      prev ? { ...prev, canon: prev.canon.filter((_, i) => !selectedCanon.has(i)) } : prev
+    )
+    setSelectedCanon(new Set())
+    setDbNotice(`Zapsáno ${written} canon návrhů jako proposed.`)
+  }
+
+  const writeSelectedHooks = async (): Promise<void> => {
+    if (!campaignId || !parsedRecap || selectedHooks.size === 0) return
+    let written = 0
+    for (const index of [...selectedHooks].sort((a, b) => a - b)) {
+      const text = parsedRecap.hooks[index]
+      if (!text) continue
+      await window.api.addHook(campaignId, '', text)
+      written++
+    }
+    setParsedRecap((prev) =>
+      prev ? { ...prev, hooks: prev.hooks.filter((_, i) => !selectedHooks.has(i)) } : prev
+    )
+    setSelectedHooks(new Set())
+    window.api.listHooks(campaignId).then(setHooks)
+    setDbNotice(`Přidáno ${written} hooků.`)
   }
 
   return (
@@ -200,10 +340,20 @@ export function SessionPanel({
           {mm}:{ss}
         </span>
         <button onClick={toggleTimer}>{running ? 'Pauza' : 'Start'}</button>
-        <button className="ghost" onClick={resetTimer}>
+        <button
+          className="ghost"
+          onClick={resetTimer}
+          title="Resetuje jen stopky; live session log zůstává zachovaný"
+        >
           Reset
         </button>
+        {activeSession && (
+          <button className="danger" onClick={() => void endSessionLog()}>
+            ■ Konec session
+          </button>
+        )}
       </div>
+      {sessionError && <p className="error small">⚠ {sessionError}</p>}
 
       <div className="session-progress muted small">
         {done}/{sections.length} sekcí
@@ -221,6 +371,14 @@ export function SessionPanel({
           {paceDiff !== 0 && ` (${paceDiff > 0 ? '+' : ''}${paceDiff} min)`}
         </div>
       )}
+
+      <SessionLog
+        campaignId={campaignId}
+        fileRel={fileRel}
+        docMeta={docMeta}
+        activeSession={activeSession}
+        onEndSession={endSessionLog}
+      />
 
       <div className="section-checklist">
         {sections.map((h) => {
@@ -323,36 +481,104 @@ export function SessionPanel({
       {showDebrief &&
         (llmReady ? (
           <div className="debrief">
+            {recapTarget ? (
+              <p className="muted small">
+                Zdroj: live log „{recapTarget.title || recapTarget.file_rel || 'session'}“
+                {recapTarget.ended_at ? ' (ukončený)' : ' (stále běží)'}
+              </p>
+            ) : (
+              <p className="muted small">Žádný live log — recap použije jen ruční poznámky.</p>
+            )}
             <textarea
               rows={3}
-              placeholder="Co se stalo? (klíčové události, rozhodnutí party)"
+              placeholder="Doplňující poznámky / věci mimo log"
               value={dbHappened}
               onChange={(e) => setDbHappened(e.target.value)}
             />
             <textarea
               rows={2}
-              placeholder="Loot / rozdělení (kdo nese co)"
+              placeholder="Loot poznámky / rozdělení"
               value={dbLoot}
               onChange={(e) => setDbLoot(e.target.value)}
             />
             <textarea
               rows={2}
-              placeholder="Hráčský feedback / dojmy (co bavilo, co ne)"
+              placeholder="Hráčský feedback / dojmy"
               value={dbFeedback}
               onChange={(e) => setDbFeedback(e.target.value)}
             />
-            <button onClick={genDebrief} disabled={dbBusy || (!dbHappened && !dbLoot && !dbFeedback)}>
-              {dbBusy ? '…' : 'Generuj draft potvrzeného stavu'}
+            <button onClick={genDebrief} disabled={dbBusy}>
+              {dbBusy ? '…' : 'Generuj recap + canon + hooky z live logu'}
             </button>
             {dbNotice && <p className="muted small">{dbNotice}</p>}
             {dbOut && (
               <>
                 <textarea
-                  rows={10}
+                  rows={12}
                   className="debrief-out"
                   value={dbOut}
                   onChange={(e) => setDbOut(e.target.value)}
                 />
+                {parsedRecap && (parsedRecap.canon.length > 0 || parsedRecap.hooks.length > 0) && (
+                  <div className="recap-review">
+                    {parsedRecap.canon.length > 0 && (
+                      <>
+                        <h5>Canon návrhy — review před zápisem</h5>
+                        {parsedRecap.canon.map((fact, i) => (
+                          <label key={`${fact}-${i}`} className="check-item recap-choice">
+                            <input
+                              type="checkbox"
+                              checked={selectedCanon.has(i)}
+                              onChange={() => toggleInSet(setSelectedCanon, i)}
+                            />
+                            <span>{fact}</span>
+                          </label>
+                        ))}
+                        <button
+                          className="small-btn"
+                          disabled={selectedCanon.size === 0}
+                          onClick={() => void writeSelectedCanon()}
+                        >
+                          Zapsat vybrané canon návrhy jako proposed
+                        </button>
+                      </>
+                    )}
+                    {parsedRecap.hooks.length > 0 && (
+                      <>
+                        <h5>Hooky na příště — review před zápisem</h5>
+                        {parsedRecap.hooks.map((hook, i) => (
+                          <label key={`${hook}-${i}`} className="check-item recap-choice">
+                            <input
+                              type="checkbox"
+                              checked={selectedHooks.has(i)}
+                              onChange={() => toggleInSet(setSelectedHooks, i)}
+                            />
+                            <span>{hook}</span>
+                          </label>
+                        ))}
+                        <button
+                          className="small-btn"
+                          disabled={selectedHooks.size === 0}
+                          onClick={() => void writeSelectedHooks()}
+                        >
+                          Přidat vybrané hooky
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="ghost small-btn"
+                      onClick={() => {
+                        const parsed = parseRecapDraft(dbOut)
+                        setParsedRecap(parsed)
+                        setSelectedCanon(new Set(parsed.canon.map((_, i) => i)))
+                        setSelectedHooks(new Set(parsed.hooks.map((_, i) => i)))
+                        setDbNotice('Návrhy byly znovu načteny z editovaného textu.')
+                      }}
+                    >
+                      Znovu načíst návrhy z editovaného textu
+                    </button>
+                  </div>
+                )}
                 <div className="monster-actions">
                   <button
                     onClick={async () => {

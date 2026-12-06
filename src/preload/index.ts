@@ -6,7 +6,8 @@ import type {
   DbNpc,
   Hook,
   LootItem,
-  MonsterStatblock
+  MonsterStatblock,
+  ManualSessionEventKind
 } from '../shared/types'
 
 const api = {
@@ -74,7 +75,16 @@ const api = {
   listGallery: (campaign: string) => ipcRenderer.invoke('gallery:list', campaign),
   monsterToMarkdown: (m: MonsterStatblock) => ipcRenderer.invoke('monster:toMarkdown', m),
   logRoll: (entry: { expression: string; total: number; detail: string; label: string }) =>
-    ipcRenderer.invoke('rolls:log', entry)
+    ipcRenderer.invoke('rolls:log', entry),
+  startSession: (campaign: string, fileRel: string, title: string) =>
+    ipcRenderer.invoke('session:start', campaign, fileRel, title),
+  getActiveSession: () => ipcRenderer.invoke('session:active'),
+  endSession: (id: number) => ipcRenderer.invoke('session:end', id),
+  listRecentSessions: (campaign: string, fileRel?: string, limit?: number) =>
+    ipcRenderer.invoke('session:listRecent', campaign, fileRel, limit),
+  listSessionEvents: (sessionId: number) => ipcRenderer.invoke('session:events', sessionId),
+  addSessionEvent: (sessionId: number, kind: ManualSessionEventKind, text: string, data?: unknown) =>
+    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data)
 }
 
 export type DmApi = typeof api
