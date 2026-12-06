@@ -1,0 +1,237 @@
+// Shared types between main, preload and renderer
+
+export interface CampaignFile {
+  /** path relative to workspace root */
+  rel: string
+  name: string
+  /** absolute path */
+  abs: string
+  kind: 'markdown' | 'image' | 'pdf' | 'other'
+  size: number
+}
+
+export interface Campaign {
+  /** directory name, e.g. "c1" or "." for workspace root */
+  id: string
+  name: string
+  files: CampaignFile[]
+}
+
+export interface NpcStub {
+  name: string
+  role: string
+  /** heading anchor in source doc */
+  anchor: string
+}
+
+export interface DocMonsterRef {
+  /** display name as written in the doc */
+  name: string
+  /** AIDEDD slug hint (English name / "reskin X"), undefined if not resolvable */
+  slug?: string
+  /** count from encounter tables like "4× Skeleton" */
+  count?: number
+  /** h2 anchor of the section the monster was detected in */
+  sectionAnchor?: string
+  /** anchor of the monster's own statblock heading (`## X — AideDD 2014`), if present */
+  anchor?: string
+}
+
+export interface DocScene {
+  /** scene number from `## N. Title` */
+  num: number
+  title: string
+  anchor: string
+  /** target minutes from `(cíl ~N min)` / `(~N min)` in the heading */
+  budgetMin?: number
+  /** marked volitelný/optional/odbočka/škrtni */
+  optional: boolean
+}
+
+export interface DocMeta {
+  npcs: NpcStub[]
+  headings: { depth: number; text: string; anchor: string }[]
+  monsters: DocMonsterRef[]
+  /** numbered `## N.` scenes with optional time budget */
+  scenes: DocScene[]
+}
+
+export interface ToolCall {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string | null
+  tool_calls?: ToolCall[]
+  tool_call_id?: string
+}
+
+export interface LlmSettings {
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
+export interface AppSettings {
+  workspaceRoot: string
+  llm: LlmSettings
+}
+
+export interface DbNpc {
+  id: number
+  campaign: string
+  name: string
+  role: string
+  status: string
+  canon: number
+  notes: string
+}
+
+export interface NpcRelation {
+  id: number
+  npc_a: number
+  npc_b: number
+  relation: string
+  note: string
+  /** joined display names */
+  a_name?: string
+  b_name?: string
+}
+
+/** one mention of a query inside campaign markdown files */
+export interface LoreHit {
+  /** file rel path */
+  file: string
+  line: number
+  text: string
+  /** enclosing h1–h3 heading for context */
+  heading?: string
+}
+
+export interface CanonFact {
+  id: number
+  campaign: string
+  session: string
+  fact: string
+  status: 'confirmed' | 'proposed'
+  source: string
+}
+
+export interface Hook {
+  id: number
+  campaign: string
+  pc: string
+  text: string
+  status: 'open' | 'done'
+}
+
+export interface LootItem {
+  id: number
+  campaign: string
+  item: string
+  /** who carries it — PC name or 'party' */
+  holder: string
+  session: string
+  note: string
+  status: 'held' | 'spent' | 'sold' | 'lost'
+  created_at: string
+}
+
+// ---- AIDEDD monster statblock ----
+
+export interface DamagePart {
+  expr: string
+  type: string
+}
+
+export interface MonsterAttack {
+  name: string
+  kind: string
+  toHit?: number
+  target: string
+  damage: DamagePart[]
+  text: string
+}
+
+export interface MonsterSectionItem {
+  name: string
+  text: string
+  attack?: MonsterAttack
+}
+
+export interface MonsterSection {
+  title: string
+  items: MonsterSectionItem[]
+}
+
+// ---- Gemini asset inventory ----
+
+export type AssetKind = 'maps' | 'illustrations' | 'portraits' | 'other'
+
+export interface AssetPrompt {
+  /** number from `XX — Title` heading in gemini-prompty.txt */
+  id: number
+  title: string
+  /** path inside campaign dir, e.g. maps/c2-01-taboriste-prehled.png */
+  file: string
+  /** raw spec after `|`, e.g. "4:3, cíl 3200 × 2400" */
+  spec: string
+  kind: AssetKind
+  /** full English prompt text for Gemini */
+  prompt: string
+  /** shared brief from the `===` section block — prepended when copying */
+  brief?: string
+  /** file exists on disk */
+  exists: boolean
+  /** file size in bytes when it exists */
+  size?: number
+}
+
+export interface AssetScan {
+  campaign: string
+  /** whether gemini-prompty.txt was found */
+  hasPromptFile: boolean
+  prompts: AssetPrompt[]
+  /** files in asset dirs not covered by any prompt */
+  extraFiles: string[]
+  /** from inventar-obrazku.json when present */
+  uploadedToVps: boolean | null
+  omittedPromptIds: number[]
+}
+
+// ---- Map/image gallery ----
+
+export interface GalleryImage {
+  /** path relative to workspace root */
+  rel: string
+  name: string
+  abs: string
+  /** directory relative to the campaign root, '' for campaign root */
+  dir: string
+  size: number
+  /** markdown files that link to this image */
+  refs: { file: string; heading?: string }[]
+}
+
+export interface GalleryScan {
+  campaign: string
+  images: GalleryImage[]
+}
+
+export interface MonsterStatblock {
+  slug: string
+  name: string
+  typeLine: string
+  ac: string
+  hp: number
+  hpFormula: string
+  speed: string
+  abilities: Record<string, { score: number; mod: number }>
+  extras: { label: string; value: string }[]
+  sections: MonsterSection[]
+  description: string
+  sourceUrl: string
+}

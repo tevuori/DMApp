@@ -1,0 +1,138 @@
+import { app, shell, BrowserWindow, protocol, net } from 'electron'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
+import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { registerIpc } from './ipc'
+import { getSettings } from './settings'
+import { getDb } from './db'
+
+// serve workspace files (images, pdf) to renderer via dfile://local/<abs-path>
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'dfile',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+  }
+])
+
+let mainWindow: BrowserWindow | null = null
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1600,
+    height: 950,
+    minWidth: 1100,
+    minHeight: 700,
+    show: false,
+    title: 'DMApp',
+    autoHideMenuBar: true,
+    backgroundColor: '#14110f',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false
+    }
+  })
+
+  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  mainWindow.on('closed', () => (mainWindow = null))
+
+  mainWindow.webContents.setWindowOpenHandler((details) => {
+    shell.openExternal(details.url)
+    return { action: 'deny' }
+  })
+
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
+  // startup deep-link: DMAPP_OPEN=<relpath> opens a file on load.
+  // Delayed — renderer registers its IPC listener only after React mounts.
+  mainWindow.webContents.once('did-finish-load', () => {
+    const rel = process.env['DMAPP_OPEN']
+    if (rel) setTimeout(() => mainWindow?.webContents.send('app:open-file', rel), 800)
+  })
+
+  // headless smoke test: DMAPP_SCREENSHOT=/path.png electron .
+  // DMAPP_EVAL=/path.js — run arbitrary JS in the renderer instead of the probe
+  if (process.env['DMAPP_SCREENSHOT'] || process.env['DMAPP_EVAL']) {
+    mainWindow.webContents.on('console-message', (_e, _l, msg) =>
+      console.log('[renderer]', msg.slice(0, 400))
+    )
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const evalFile = process.env['DMAPP_EVAL']
+        const dom = await mainWindow!.webContents
+          .executeJavaScript(
+            evalFile
+              ? (await import('fs')).readFileSync(evalFile, 'utf-8')
+              :
+            `(async () => {
+              const imgs = [...document.querySelectorAll(".doc-scroll img")]
+              let probe = 'none'
+              if (imgs.length) {
+                try { const r = await fetch(imgs[0].src); probe = r.status + '/' + (r.headers.get('content-type') ?? '?') } catch(e) { probe = 'fetch-fail:' + e.message }
+                imgs[0].scrollIntoView()
+                await new Promise(res => setTimeout(res, 1200))
+              }
+              const tabs = [...document.querySelectorAll('button')].filter(b => ['👹','👤','🖼'].includes(b.textContent.trim()))
+              const doc = {}, lib = {}
+              if (tabs[0]) { tabs[0].click(); await new Promise(r=>setTimeout(r,500))
+                doc.mon = [...document.querySelectorAll('.monster-saved .chip')].map(c=>c.textContent) }
+              if (tabs[1]) { tabs[1].click(); await new Promise(r=>setTimeout(r,500))
+                doc.npc = [...document.querySelectorAll('.npc-row')].map(c=>c.textContent.slice(0,40))
+                const first = document.querySelector('.npc-click'); first?.dispatchEvent(new MouseEvent('click', {bubbles:true}))
+                await new Promise(r=>setTimeout(r,1200))
+                doc.npcDetail = document.querySelector('.npc-detail')?.textContent.slice(0,300)
+                doc.loreHits = document.querySelectorAll('.lore-hit').length }
+              if (tabs[2]) { tabs[2].click(); await new Promise(r=>setTimeout(r,700))
+                doc.assets = [...document.querySelectorAll('.asset-head')].slice(0,50).map(c=>c.textContent.slice(0,45))
+                doc.assetCount = document.querySelector('.asset-progress span')?.textContent;
+                [...document.querySelectorAll('button')].find(b => b.textContent.trim()==='⏱')?.click()
+                await new Promise(r=>setTimeout(r,400)) }
+              doc.scenes = [...document.querySelectorAll('.check-row')].slice(0,15).map(r=>r.textContent.slice(0,80))
+              doc.pace = document.querySelector('.pace-row')?.textContent
+              return JSON.stringify({files:document.querySelectorAll(".file-item").length,camps:document.querySelectorAll(".campaign-name").length,title:document.querySelector(".doc-title")?.textContent,imgs:imgs.slice(0,4).map(i=>i.naturalWidth+"x"+i.naturalHeight),probe,...doc})
+            })()`
+          )
+          .catch((e) => 'eval-fail: ' + (e?.message ?? e))
+        console.log('[smoke] dom:', dom)
+        if (process.env['DMAPP_SCREENSHOT']) {
+          const img = await mainWindow!.webContents.capturePage()
+          const { writeFileSync } = await import('fs')
+          writeFileSync(process.env['DMAPP_SCREENSHOT'], img.toPNG())
+        }
+        app.quit()
+      }, Number(process.env['DMAPP_SMOKE_MS'] ?? 3500))
+    })
+  }
+}
+
+app.whenReady().then(() => {
+  electronApp.setAppUserModelId('com.dmapp')
+
+  protocol.handle('dfile', (request) => {
+    // dfile://local/<url-encoded-absolute-path>
+    const url = new URL(request.url)
+    const abs = decodeURIComponent(url.pathname)
+    const root = getSettings().workspaceRoot
+    if (!abs.startsWith(root)) return new Response('forbidden', { status: 403 })
+    return net.fetch(pathToFileURL(abs).toString())
+  })
+
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  getDb() // init schema early
+  registerIpc(() => mainWindow)
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

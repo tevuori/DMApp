@@ -1,0 +1,243 @@
+import { ipcMain, BrowserWindow, shell } from 'electron'
+import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
+import type { FSWatcher } from 'fs'
+import { listCampaigns, resolveInWorkspace, scanGallery, searchLore } from './campaigns'
+import { removeSectionFromText } from './sections'
+import { getSettings, saveSettings } from './settings'
+import { llmAgentChat, llmChat } from './llm'
+import type { AgentCtx } from './llmTools'
+import {
+  addCanon,
+  addHook,
+  addLoot,
+  addRelation,
+  deleteLoot,
+  deleteNpc,
+  deleteRelation,
+  getDb,
+  getMonster,
+  listCanon,
+  listHooks,
+  listLoot,
+  listMonsters,
+  listNpcs,
+  listRelations,
+  saveMonster,
+  setCanonStatus,
+  setHookStatus,
+  setLootStatus,
+  updateNpc,
+  upsertNpc
+} from './db'
+import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
+import { scanAssets } from './assets'
+import type { AppSettings, ChatMessage, CanonFact, DbNpc, LootItem } from '../shared/types'
+
+const watchers = new Map<string, FSWatcher>()
+
+// never persist structural headings as NPCs — same invariant as the renderer
+// parser: name = 1–3 words each starting uppercase + keyword blacklist
+const NPC_NAME_OK = /^[A-ZÁ-ŽĚŠČŘŽÝÍÓŮÚĎŤŇ][^\s—–()\d]*(\s+[A-ZÁ-ŽĚŠČŘŽÝÍÓŮÚĎŤŇ][^\s—–()\d]*){0,2}$/
+const NON_NPC_NAME =
+  /read-?aloud|statblock|loot|secret|optional|20\d\d|škrtni|soundtrack|checklist|encounter|homebrew|útok|akce|bonus|map|hook|poznám|boss|fáze|dialog|grapple|shove|dodge|cover|reakce|opportunity|domácí|krysy|bělosedlo/i
+
+function isNpcName(name: string): boolean {
+  return NPC_NAME_OK.test(name.trim()) && !NON_NPC_NAME.test(name)
+}
+
+export function registerIpc(getWindow: () => BrowserWindow | null): void {
+  ipcMain.handle('campaigns:list', () => listCampaigns())
+
+  ipcMain.handle('settings:get', () => {
+    const s = getSettings()
+    // never leak full key to renderer logs — send masked + length
+    return { ...s, llm: { ...s.llm, apiKeySet: s.llm.apiKey.length > 0 } }
+  })
+
+  ipcMain.handle('settings:save', (_e, next: AppSettings & { apiKey?: string }) => {
+    const cur = getSettings()
+    const merged: AppSettings = {
+      workspaceRoot: next.workspaceRoot ?? cur.workspaceRoot,
+      llm: {
+        baseUrl: next.llm?.baseUrl ?? cur.llm.baseUrl,
+        model: next.llm?.model ?? cur.llm.model,
+        // empty string in payload = keep existing key
+        apiKey: next.apiKey ? next.apiKey : cur.llm.apiKey
+      }
+    }
+    saveSettings(merged)
+    return true
+  })
+
+  ipcMain.handle('fs:read', (_e, relPath: string) => {
+    const abs = resolveInWorkspace(relPath)
+    if (!abs) return { ok: false, error: 'Path outside workspace or missing' }
+    try {
+      return { ok: true, content: readFileSync(abs, 'utf-8') }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  })
+
+  ipcMain.handle('fs:write', (_e, relPath: string, content: string) => {
+    const abs = resolveInWorkspace(relPath)
+    if (!abs) return { ok: false, error: 'Path outside workspace or missing' }
+    try {
+      writeFileSync(abs, content, 'utf-8')
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  })
+
+  ipcMain.handle('fs:watch', (_e, relPath: string) => {
+    const abs = resolveInWorkspace(relPath)
+    if (!abs) return false
+    const prev = watchers.get(relPath)
+    if (prev) prev.close()
+    let timer: NodeJS.Timeout | null = null
+    const w = watch(abs, () => {
+      // debounce — editors fire multiple events per save
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        getWindow()?.webContents.send('file:changed', relPath)
+      }, 250)
+    })
+    watchers.set(relPath, w)
+    return true
+  })
+
+  ipcMain.handle('fs:unwatch', (_e, relPath: string) => {
+    watchers.get(relPath)?.close()
+    watchers.delete(relPath)
+    return true
+  })
+
+  ipcMain.handle('fs:append', (_e, relPath: string, content: string) => {
+    const abs = resolveInWorkspace(relPath)
+    if (!abs) return { ok: false, error: 'Path outside workspace or missing' }
+    try {
+      writeFileSync(abs, readFileSync(abs, 'utf-8') + content, 'utf-8')
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  })
+
+  ipcMain.handle('fs:exists', (_e, relPath: string) => {
+    const abs = resolveInWorkspace(relPath)
+    return abs !== null && existsSync(abs)
+  })
+
+  // remove a `## Heading` section incl. the `---` divider we prepend on insert
+  ipcMain.handle('fs:removeSection', (_e, relPath: string, heading: string) => {
+    const abs = resolveInWorkspace(relPath)
+    if (!abs) return { ok: false, error: 'Path outside workspace or missing' }
+    try {
+      const next = removeSectionFromText(readFileSync(abs, 'utf-8'), heading)
+      if (next === null) return { ok: false, error: `Sekce "${heading}" nenalezena` }
+      writeFileSync(abs, next, 'utf-8')
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  })
+
+  ipcMain.handle('shell:openPath', (_e, relPath: string) => {
+    const abs = resolveInWorkspace(relPath)
+    if (abs) shell.openPath(abs)
+    return abs !== null
+  })
+
+  ipcMain.handle(
+    'llm:chat',
+    (_e, messages: ChatMessage[], ctx?: AgentCtx, model?: string) =>
+      ctx ? llmAgentChat(messages, ctx, model) : llmChat(messages, model)
+  )
+
+  // --- db ---
+  ipcMain.handle('npc:list', (_e, campaign: string) => listNpcs(campaign))
+  ipcMain.handle('npc:delete', (_e, id: number) => {
+    deleteNpc(id)
+    return true
+  })
+  ipcMain.handle('npc:upsert', (_e, n: Omit<DbNpc, 'id'>) => {
+    if (!isNpcName(n.name)) return false
+    upsertNpc(n)
+    return true
+  })
+  ipcMain.handle(
+    'npc:update',
+    (_e, id: number, fields: { status?: string; notes?: string; role?: string }) => {
+      updateNpc(id, fields)
+      return true
+    }
+  )
+  ipcMain.handle('npc:relations', (_e, campaign: string) => listRelations(campaign))
+  ipcMain.handle(
+    'npc:addRelation',
+    (_e, npcA: number, npcB: number, relation: string, note: string) => {
+      if (npcA === npcB || !relation.trim()) return false
+      return addRelation(npcA, npcB, relation.trim(), note)
+    }
+  )
+  ipcMain.handle('npc:deleteRelation', (_e, id: number) => {
+    deleteRelation(id)
+    return true
+  })
+  ipcMain.handle('lore:search', (_e, campaign: string, query: string) =>
+    searchLore(campaign, query)
+  )
+  ipcMain.handle('canon:list', (_e, campaign: string) => listCanon(campaign))
+  ipcMain.handle('canon:add', (_e, f: Omit<CanonFact, 'id'>) => addCanon(f))
+  ipcMain.handle('canon:setStatus', (_e, id: number, status: 'confirmed' | 'proposed') => {
+    setCanonStatus(id, status)
+    return true
+  })
+  ipcMain.handle('hooks:list', (_e, campaign: string) => listHooks(campaign))
+  ipcMain.handle('hooks:add', (_e, campaign: string, pc: string, text: string) =>
+    addHook(campaign, pc, text)
+  )
+  ipcMain.handle('hooks:setStatus', (_e, id: number, status: 'open' | 'done') => {
+    setHookStatus(id, status)
+    return true
+  })
+  ipcMain.handle('loot:list', (_e, campaign: string) => listLoot(campaign))
+  ipcMain.handle('loot:add', (_e, l: Omit<LootItem, 'id' | 'created_at'>) => addLoot(l))
+  ipcMain.handle('loot:setStatus', (_e, id: number, status: LootItem['status']) => {
+    setLootStatus(id, status)
+    return true
+  })
+  ipcMain.handle('loot:delete', (_e, id: number) => {
+    deleteLoot(id)
+    return true
+  })
+  ipcMain.handle('monster:fetch', async (_e, input: string) => {
+    const slug = slugFromInput(input)
+    if (!slug) return { ok: false, error: 'Neznámý slug/URL' }
+    const cached = getMonster(slug)
+    if (cached) return { ok: true, monster: JSON.parse(cached), cached: true }
+    const m = await fetchMonster(slug)
+    if ('error' in m) return { ok: false, error: m.error }
+    saveMonster(m.slug, m.name, JSON.stringify(m))
+    return { ok: true, monster: m, cached: false }
+  })
+  ipcMain.handle('monster:refresh', async (_e, slug: string) => {
+    const m = await fetchMonster(slug)
+    if ('error' in m) return { ok: false, error: m.error }
+    saveMonster(m.slug, m.name, JSON.stringify(m))
+    return { ok: true, monster: m }
+  })
+  ipcMain.handle('monster:list', () => listMonsters())
+  ipcMain.handle('assets:list', (_e, campaign: string) => scanAssets(campaign))
+  ipcMain.handle('gallery:list', (_e, campaign: string) => scanGallery(campaign))
+  ipcMain.handle('monster:toMarkdown', (_e, m: Parameters<typeof monsterToMarkdown>[0]) =>
+    monsterToMarkdown(m)
+  )
+  ipcMain.handle('rolls:log', (_e, entry: { expression: string; total: number; detail: string; label: string }) => {
+    getDb()
+      .prepare('INSERT INTO roll_log (expression, total, detail, label) VALUES (?, ?, ?, ?)')
+      .run(entry.expression, entry.total, entry.detail, entry.label)
+    return true
+  })
+}

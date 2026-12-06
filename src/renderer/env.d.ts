@@ -1,0 +1,93 @@
+/// <reference types="vite/client" />
+
+import type {
+  AppSettings,
+  AssetScan,
+  Campaign,
+  GalleryScan,
+  CanonFact,
+  ChatMessage,
+  DbNpc,
+  Hook,
+  LootItem,
+  LoreHit,
+  MonsterStatblock,
+  NpcRelation
+} from '../shared/types'
+
+type FileResult = { ok: true; content: string } | { ok: false; error: string }
+
+interface LlmResult {
+  ok: boolean
+  content: string
+  model: string
+  error?: string
+  actions?: string[]
+}
+
+export interface DmApi {
+  listCampaigns(): Promise<Campaign[]>
+  getSettings(): Promise<AppSettings & { llm: { apiKeySet?: boolean } }>
+  saveSettings(s: AppSettings & { apiKey?: string }): Promise<boolean>
+  readFile(rel: string): Promise<FileResult>
+  writeFile(rel: string, content: string): Promise<{ ok: boolean; error?: string }>
+  appendFile(rel: string, content: string): Promise<{ ok: boolean; error?: string }>
+  removeSection(rel: string, heading: string): Promise<{ ok: boolean; error?: string }>
+  watchFile(rel: string): Promise<boolean>
+  unwatchFile(rel: string): Promise<boolean>
+  fileExists(rel: string): Promise<boolean>
+  openPath(rel: string): Promise<boolean>
+  onFileChanged(cb: (rel: string) => void): () => void
+  onOpenFile(cb: (rel: string) => void): () => void
+  llmChat(
+    messages: ChatMessage[],
+    ctx?: { campaignId?: string | null; fileRel?: string | null },
+    model?: string
+  ): Promise<LlmResult>
+  listNpcs(campaign: string): Promise<DbNpc[]>
+  upsertNpc(n: Omit<DbNpc, 'id'>): Promise<boolean>
+  deleteNpc(id: number): Promise<boolean>
+  updateNpc(
+    id: number,
+    fields: { status?: string; notes?: string; role?: string }
+  ): Promise<boolean>
+  listRelations(campaign: string): Promise<NpcRelation[]>
+  addRelation(npcA: number, npcB: number, relation: string, note: string): Promise<number | false>
+  deleteRelation(id: number): Promise<boolean>
+  searchLore(campaign: string, query: string): Promise<LoreHit[]>
+  listCanon(campaign: string): Promise<CanonFact[]>
+  addCanon(f: Omit<CanonFact, 'id'>): Promise<number>
+  setCanonStatus(id: number, status: 'confirmed' | 'proposed'): Promise<boolean>
+  listHooks(campaign: string): Promise<Hook[]>
+  addHook(campaign: string, pc: string, text: string): Promise<number>
+  setHookStatus(id: number, status: 'open' | 'done'): Promise<boolean>
+  listLoot(campaign: string): Promise<LootItem[]>
+  addLoot(l: Omit<LootItem, 'id' | 'created_at'>): Promise<number>
+  setLootStatus(id: number, status: LootItem['status']): Promise<boolean>
+  deleteLoot(id: number): Promise<boolean>
+  fetchMonster(
+    input: string
+  ): Promise<
+    | { ok: true; monster: MonsterStatblock; cached: boolean }
+    | { ok: false; error: string }
+  >
+  refreshMonster(
+    slug: string
+  ): Promise<{ ok: true; monster: MonsterStatblock } | { ok: false; error: string }>
+  listMonsters(): Promise<{ slug: string; name: string; fetched_at: string }[]>
+  listAssets(campaign: string): Promise<AssetScan>
+  listGallery(campaign: string): Promise<GalleryScan>
+  monsterToMarkdown(m: MonsterStatblock): Promise<string>
+  logRoll(entry: {
+    expression: string
+    total: number
+    detail: string
+    label: string
+  }): Promise<boolean>
+}
+
+declare global {
+  interface Window {
+    api: DmApi
+  }
+}
