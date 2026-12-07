@@ -41,6 +41,8 @@ import {
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { scanAssets } from './assets'
+import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
+import { requestAiApproval, resolveAiApproval } from './aiApproval'
 import type {
   AppSettings,
   ChatMessage,
@@ -81,6 +83,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         model: next.llm?.model ?? cur.llm.model,
         // empty string in payload = keep existing key
         apiKey: next.apiKey ? next.apiKey : cur.llm.apiKey
+      },
+      aiSafety: {
+        autoApprove: next.aiSafety?.autoApprove ?? cur.aiSafety.autoApprove,
+        dryRun: next.aiSafety?.dryRun ?? cur.aiSafety.dryRun,
+        snapshotKeep: Math.max(
+          1,
+          Math.min(Math.floor(next.aiSafety?.snapshotKeep ?? cur.aiSafety.snapshotKeep), 100)
+        )
       }
     }
     saveSettings(merged)
@@ -170,8 +180,16 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle(
     'llm:chat',
     (_e, messages: ChatMessage[], ctx?: AgentCtx, model?: string) =>
-      ctx ? llmAgentChat(messages, ctx, model) : llmChat(messages, model)
+      ctx
+        ? llmAgentChat(messages, ctx, model, (request) => requestAiApproval(request, getWindow))
+        : llmChat(messages, model)
   )
+
+  ipcMain.handle('ai:respondApproval', (_e, id: string, approved: boolean) =>
+    resolveAiApproval(id, approved)
+  )
+  ipcMain.handle('ai:history', (_e, limit?: number) => listAiWriteOperations(limit))
+  ipcMain.handle('ai:rollback', (_e, opId?: number) => rollbackAiWriteOperation(opId))
 
   // --- db ---
   ipcMain.handle('npc:list', (_e, campaign: string) => listNpcs(campaign))

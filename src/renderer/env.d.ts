@@ -18,7 +18,10 @@ import type {
   NpcRelation,
   SessionEvent,
   ManualSessionEventKind,
-  SessionRun
+  SessionRun,
+  AiApprovalRequest,
+  AiWriteOperation,
+  AiWritePreview
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -29,6 +32,7 @@ interface LlmResult {
   model: string
   error?: string
   actions?: string[]
+  previews?: AiWritePreview[]
 }
 
 export interface DmApi {
@@ -50,6 +54,10 @@ export interface DmApi {
     ctx?: { campaignId?: string | null; fileRel?: string | null },
     model?: string
   ): Promise<LlmResult>
+  onAiApprovalRequest(cb: (request: AiApprovalRequest) => void): () => void
+  respondAiApproval(id: string, approved: boolean): Promise<boolean>
+  listAiWriteHistory(limit?: number): Promise<AiWriteOperation[]>
+  rollbackAiWrite(opId?: number): Promise<{ ok: boolean; message: string }>
   listNpcs(campaign: string): Promise<DbNpc[]>
   upsertNpc(n: Omit<DbNpc, 'id'>): Promise<boolean>
   deleteNpc(id: number): Promise<boolean>

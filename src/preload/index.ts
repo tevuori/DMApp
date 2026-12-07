@@ -10,7 +10,9 @@ import type {
   Hook,
   LootItem,
   MonsterStatblock,
-  ManualSessionEventKind
+  ManualSessionEventKind,
+  AiApprovalRequest,
+  AiWriteOperation
 } from '../shared/types'
 
 const api = {
@@ -43,6 +45,17 @@ const api = {
     ctx?: { campaignId?: string | null; fileRel?: string | null },
     model?: string
   ) => ipcRenderer.invoke('llm:chat', messages, ctx, model),
+  onAiApprovalRequest: (cb: (request: AiApprovalRequest) => void) => {
+    const handler = (_e: unknown, request: AiApprovalRequest): void => cb(request)
+    ipcRenderer.on('ai:approval-request', handler)
+    return () => ipcRenderer.removeListener('ai:approval-request', handler)
+  },
+  respondAiApproval: (id: string, approved: boolean) =>
+    ipcRenderer.invoke('ai:respondApproval', id, approved),
+  listAiWriteHistory: (limit?: number): Promise<AiWriteOperation[]> =>
+    ipcRenderer.invoke('ai:history', limit),
+  rollbackAiWrite: (opId?: number): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('ai:rollback', opId),
   listNpcs: (campaign: string): Promise<DbNpc[]> =>
     ipcRenderer.invoke('npc:list', campaign),
   upsertNpc: (n: Omit<DbNpc, 'id'>) => ipcRenderer.invoke('npc:upsert', n),

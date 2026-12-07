@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Campaign, CampaignFile, DocMeta, LoreHit } from '../../shared/types'
+import type { AiApprovalRequest, Campaign, CampaignFile, DocMeta, LoreHit } from '../../shared/types'
 import { parseDocMeta, slugify } from './lib/markdown'
 import { dfileUrl } from './lib/dfile'
 import { Sidebar } from './components/Sidebar'
@@ -24,6 +24,7 @@ export default function App(): React.JSX.Element {
   const [rolls, setRolls] = useState<RollEntry[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [llmReady, setLlmReady] = useState(false)
+  const [aiApprovals, setAiApprovals] = useState<AiApprovalRequest[]>([])
   const [view, setView] = useState<'doc' | 'gallery'>('doc')
   /** heading anchor to scroll to once the next document render finishes */
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null)
@@ -36,6 +37,21 @@ export default function App(): React.JSX.Element {
     window.api.listCampaigns().then(setCampaigns)
     refreshSettings()
   }, [refreshSettings])
+
+  useEffect(() => {
+    return window.api.onAiApprovalRequest((request) => {
+      setAiApprovals((queue) => [...queue, request])
+    })
+  }, [])
+
+  const answerAiApproval = useCallback(
+    (approved: boolean) => {
+      const current = aiApprovals[0]
+      if (current) void window.api.respondAiApproval(current.id, approved)
+      setAiApprovals((queue) => queue.slice(1))
+    },
+    [aiApprovals]
+  )
 
   // reopen last file once campaigns are known
   const [restored, setRestored] = useState(false)
@@ -285,6 +301,25 @@ export default function App(): React.JSX.Element {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenFile={openFile}
       />
+      {aiApprovals.length > 0 && (
+        <div className="modal-backdrop ai-approval-backdrop">
+          <div className="modal ai-approval-modal">
+            <h2>Schválit AI změnu dokumentu?</h2>
+            <p className="muted">
+              {aiApprovals[0].tool} → <strong>{aiApprovals[0].fileRel}</strong>
+              {aiApprovals.length > 1 && ` (další v čekání: ${aiApprovals.length - 1})`}
+            </p>
+            <p>{aiApprovals[0].summary}</p>
+            <pre className="diff-preview">{aiApprovals[0].diff}</pre>
+            <div className="modal-actions">
+              <button onClick={() => answerAiApproval(true)}>Schválit a zapsat</button>
+              <button className="danger" onClick={() => answerAiApproval(false)}>
+                Zamítnout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {settingsOpen && (
         <SettingsModal onClose={() => setSettingsOpen(false)} onSaved={refreshSettings} />
       )}

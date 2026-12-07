@@ -363,6 +363,61 @@ blockquote.read-aloud p { margin: 0.4em 0; }
 .chat-msg.assistant { background: #221d14; border: 1px solid var(--border); align-self: flex-start; max-width: 96%; }
 .chat-input { display: flex; gap: 6px; }
 .chat-input textarea { flex: 1; resize: vertical; max-height: 160px; }
+.dry-run-toggle.active { color: var(--accent); font-weight: 700; }
+.ai-safety-bar { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.ai-history {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.16);
+  margin-bottom: 8px;
+  padding: 6px;
+}
+.ai-op { margin-bottom: 4px; font-size: 0.8em; }
+.ai-op summary {
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--text-dim);
+}
+.ai-op.status-applied summary { color: var(--accent2); }
+.ai-op.status-dry-run summary { color: var(--accent); }
+.ai-op.status-rejected summary { color: var(--danger); }
+.ai-op-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-op-meta { flex: none; font-family: var(--mono); font-size: 0.85em; }
+.ai-op-body { padding: 6px 0 4px 12px; }
+.diff-preview {
+  overflow: auto;
+  max-height: 46vh;
+  background: #11100d;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  font-family: var(--mono);
+  font-size: 0.78em;
+  line-height: 1.35;
+  white-space: pre;
+  text-align: left;
+}
+.diff-preview.compact { max-height: 130px; margin: 5px 0; }
+.action-badge.dry-run {
+  color: var(--accent);
+  border-color: rgba(201, 162, 39, 0.55);
+  background: rgba(201, 162, 39, 0.13);
+}
+.dry-run-previews { margin-top: 7px; }
+.dry-run-preview summary { cursor: pointer; color: var(--accent); font-size: 0.82em; }
+.ai-approval-backdrop { z-index: 130; }
+.ai-approval-modal { width: 760px; max-width: 94vw; max-height: 90vh; overflow-y: auto; }
+.check-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.88em;
+  margin-bottom: 9px;
+}
 
 /* session panel */
 .session-timer { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }

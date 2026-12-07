@@ -101,6 +101,23 @@ export function getDb(): Database.Database {
       response TEXT DEFAULT '',
       ts TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS ai_write_op (
+      id INTEGER PRIMARY KEY,
+      tool TEXT NOT NULL,
+      file_rel TEXT NOT NULL,
+      args_json TEXT DEFAULT '{}',
+      summary TEXT DEFAULT '',
+      before_gz BLOB NOT NULL,
+      after_gz BLOB NOT NULL,
+      diff TEXT DEFAULT '',
+      dry_run INTEGER DEFAULT 0,
+      status TEXT NOT NULL CHECK(status IN ('applied','dry-run','rejected','rolled-back')),
+      rollback_of INTEGER,
+      snapshots_expired INTEGER DEFAULT 0,
+      ts TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS ai_write_op_file_idx ON ai_write_op(file_rel, id);
+    CREATE INDEX IF NOT EXISTS ai_write_op_status_idx ON ai_write_op(status, id);
     CREATE TABLE IF NOT EXISTS combat (
       id TEXT PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -168,6 +185,11 @@ export function getDb(): Database.Database {
       VALUES ('delete', old.id, old.fact, old.campaign, old.session);
     END;
   `)
+  // additive migration for databases created while this feature was in development
+  const aiOpColumns = db.prepare('PRAGMA table_info(ai_write_op)').all() as { name: string }[]
+  if (!aiOpColumns.some((c) => c.name === 'snapshots_expired')) {
+    db.exec('ALTER TABLE ai_write_op ADD COLUMN snapshots_expired INTEGER DEFAULT 0')
+  }
   return db
 }
 
