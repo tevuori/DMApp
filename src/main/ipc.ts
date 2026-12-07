@@ -37,7 +37,10 @@ import {
   getActiveSession,
   addSessionEvent,
   updateNpc,
-  upsertNpc
+  upsertNpc,
+  getPartySnapshot,
+  listParty,
+  saveParty
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { scanAssets } from './assets'
@@ -252,6 +255,12 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('monster:toMarkdown', (_e, m: Parameters<typeof monsterToMarkdown>[0]) =>
     monsterToMarkdown(m)
   )
+  ipcMain.handle('party:list', (_e, campaign: string) => listParty(campaign))
+  ipcMain.handle('party:save', (_e, campaign: string, members: { name: string; level: number }[]) => {
+    saveParty(campaign, members)
+    return true
+  })
+  ipcMain.handle('party:snapshot', (_e, campaign: string) => getPartySnapshot(campaign))
   ipcMain.handle('combat:loadActive', (_e, campaign: string, fileRel: string) =>
     getActiveCombat(campaign, fileRel)
   )

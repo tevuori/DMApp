@@ -77,6 +77,11 @@ const api = {
   listAssets: (campaign: string) => ipcRenderer.invoke('assets:list', campaign),
   listGallery: (campaign: string) => ipcRenderer.invoke('gallery:list', campaign),
   monsterToMarkdown: (m: MonsterStatblock) => ipcRenderer.invoke('monster:toMarkdown', m),
+  listParty: (campaign: string) => ipcRenderer.invoke('party:list', campaign),
+  saveParty: (campaign: string, members: { name: string; level: number }[]) =>
+    ipcRenderer.invoke('party:save', campaign, members),
+  getPartySnapshot: (campaign: string): Promise<import('../shared/types').PartySnapshot> =>
+    ipcRenderer.invoke('party:snapshot', campaign),
   loadActiveCombat: (campaign: string, fileRel: string): Promise<CombatState | null> =>
     ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
   getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>

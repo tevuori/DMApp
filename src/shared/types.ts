@@ -132,6 +132,25 @@ export interface Hook {
   status: 'open' | 'done'
 }
 
+// ---- party profile (encounter difficulty) ----
+
+export interface PartyMember {
+  id: number
+  campaign: string
+  name: string
+  level: number
+}
+
+/**
+ * Flattened party view consumed by the difficulty math. Deliberately minimal
+ * so it can later be backed by full PC management without touching callers.
+ */
+export interface PartySnapshot {
+  count: number
+  levels: number[]
+  averageLevel: number
+}
+
 export interface LootItem {
   id: number
   campaign: string

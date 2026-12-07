@@ -11,6 +11,8 @@ import type {
   Hook,
   LootItem,
   NpcRelation,
+  PartyMember,
+  PartySnapshot,
   SessionEvent,
   SessionEventKind,
   SessionRun
@@ -58,6 +60,13 @@ export function getDb(): Database.Database {
       pc TEXT DEFAULT '',
       text TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','done'))
+    );
+    CREATE TABLE IF NOT EXISTS party_member (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      name TEXT NOT NULL,
+      level INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(campaign, name)
     );
     CREATE TABLE IF NOT EXISTS loot_item (
       id INTEGER PRIMARY KEY,
@@ -594,4 +603,42 @@ export function commitCombat(commit: CombatCommit): void {
 
 export function deleteCombat(id: string): void {
   getDb().prepare('DELETE FROM combat WHERE id = ?').run(id)
+}
+
+// ---- party profile ----
+
+export function listParty(campaign: string): PartyMember[] {
+  return getDb()
+    .prepare('SELECT * FROM party_member WHERE campaign = ? ORDER BY id')
+    .all(campaign) as PartyMember[]
+}
+
+/** replace the whole party roster of a campaign — simple editable list */
+export function saveParty(campaign: string, members: { name: string; level: number }[]): void {
+  const insert = getDb().prepare(
+    'INSERT INTO party_member (campaign, name, level) VALUES (?, ?, ?) ON CONFLICT(campaign, name) DO UPDATE SET level = excluded.level'
+  )
+  getDb().transaction(() => {
+    getDb().prepare('DELETE FROM party_member WHERE campaign = ?').run(campaign)
+    for (const m of members) {
+      const name = m.name.trim()
+      if (!name) continue
+      const level = Math.min(20, Math.max(1, Math.round(m.level) || 1))
+      insert.run(campaign, name, level)
+    }
+  })()
+}
+
+/**
+ * Flattened view for the encounter difficulty math. This is THE integration
+ * point for the future full PC management — swap the implementation, keep
+ * the shape.
+ */
+export function getPartySnapshot(campaign: string): PartySnapshot {
+  const levels = listParty(campaign).map((m) => m.level)
+  return {
+    count: levels.length,
+    levels,
+    averageLevel: levels.length ? levels.reduce((a, b) => a + b, 0) / levels.length : 0
+  }
 }
