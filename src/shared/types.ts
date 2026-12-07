@@ -105,6 +105,32 @@ export interface NpcRelation {
   b_name?: string
 }
 
+// ---- lore entities (NPC / místa / frakce / artefakty) ----
+
+export type EntityType = 'npc' | 'place' | 'faction' | 'artifact'
+
+export interface DbEntity {
+  id: number
+  campaign: string
+  type: EntityType
+  name: string
+  role: string
+  status: string
+  notes: string
+}
+
+export interface EntityAlias {
+  id: number
+  entity_id: number
+  campaign: string
+  alias: string
+  alias_fold: string
+}
+
+export interface EntityWithAliases extends DbEntity {
+  aliases: string[]
+}
+
 /** one mention of a query inside campaign markdown files */
 export interface LoreHit {
   /** file rel path */

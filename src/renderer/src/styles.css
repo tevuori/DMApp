@@ -1120,3 +1120,19 @@ button.danger:hover { background: #4d2824; }
 .passive-table td, .passive-table th { padding: 1px 4px; text-align: left; }
 .passive-table th { color: var(--text-dim); font-weight: normal; font-size: 0.9em; }
 .passive-table .pv { font-family: var(--mono); font-weight: 600; color: var(--accent); }
+
+/* ---------- entity highlight v markdownu ---------- */
+.entity-mark {
+  border-bottom: 1px dotted var(--accent2);
+  cursor: pointer;
+}
+.entity-mark:hover { background: rgba(125, 157, 184, 0.15); }
+.entity-mark.et-npc { border-bottom-color: var(--accent); }
+.entity-mark.et-place { border-bottom-color: #7db88a; }
+.entity-mark.et-faction { border-bottom-color: #b87d7d; }
+.entity-mark.et-artifact { border-bottom-color: #a87db8; }
+
+/* ---------- entity panel ---------- */
+.entity-add { display: flex; gap: 6px; margin-bottom: 8px; }
+.entity-add input { flex: 1; min-width: 0; }
+.entity-add select { width: auto; }

@@ -168,7 +168,8 @@ function NpcDetail({
   useEffect(() => {
     setNotes(npc.notes)
     setHits(null)
-    window.api.searchLore(campaignId, npc.name).then(setHits)
+    // backlinky přes FTS index — zahrnuje i všechny aliasy entity
+    window.api.npcMentions(campaignId, npc.name).then(setHits)
   }, [npc.id, campaignId])
 
   const others = all.filter((n) => n.id !== npc.id)
@@ -282,6 +283,8 @@ function NpcDetail({
         </button>
       </div>
 
+      <NpcAliases campaignId={campaignId} npcName={npc.name} />
+
       <h4 className="panel-h">Zmínky v kampani ({hits?.length ?? '…'})</h4>
       {hits === null && <p className="muted small">hledám…</p>}
       {hits?.length === 0 && <p className="muted small">Nenachází se nikde v textech.</p>}
@@ -301,6 +304,84 @@ function NpcDetail({
       ))}
       {hits && hits.length > 30 && <p className="muted small">…a dalších {hits.length - 30}</p>}
     </div>
+  )
+}
+
+/** alias editor for one NPC — edits the mirrored entity row */
+function NpcAliases({
+  campaignId,
+  npcName
+}: {
+  campaignId: string
+  npcName: string
+}): React.JSX.Element | null {
+  const [entityId, setEntityId] = useState<number | null>(null)
+  const [aliases, setAliases] = useState<{ id: number; alias: string }[]>([])
+  const [draft, setDraft] = useState('')
+  const [err, setErr] = useState('')
+
+  useEffect(() => {
+    setAliases([])
+    setDraft('')
+    window.api.npcEntityId(campaignId, npcName).then(async (id) => {
+      setEntityId(id)
+      if (id) setAliases(await window.api.listAliases(id))
+    })
+  }, [campaignId, npcName])
+
+  if (!entityId) return null
+
+  const add = async (): Promise<void> => {
+    const ok = await window.api.addAlias(entityId, draft)
+    if (ok) {
+      setDraft('')
+      setErr('')
+      setAliases(await window.api.listAliases(entityId))
+    } else {
+      setErr('Alias už existuje nebo je shodný se jménem.')
+    }
+  }
+
+  return (
+    <>
+      <h4 className="panel-h">Aliasy</h4>
+      {aliases.map((a) => (
+        <div key={a.id} className="rel-row">
+          <span className="rel-label">≈</span>
+          <span>{a.alias}</span>
+          <button
+            className="ghost small-btn npc-del"
+            title="Odebrat alias"
+            onClick={async () => {
+              await window.api.removeAlias(a.id)
+              setAliases(await window.api.listAliases(entityId))
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+      {aliases.length === 0 && (
+        <p className="muted small">Žádné aliasy — „Mirek“, „kapitán“ apod. se pak počítají jako stejná entita.</p>
+      )}
+      <div className="rel-add">
+        <input
+          placeholder="nový alias…"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setErr('')
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && draft.trim()) void add()
+          }}
+        />
+        <button disabled={!draft.trim()} onClick={() => void add()}>
+          +
+        </button>
+      </div>
+      {err && <p className="muted small">⚠ {err}</p>}
+    </>
   )
 }
 

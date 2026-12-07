@@ -1,12 +1,14 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
 import type { FSWatcher } from 'fs'
-import { listCampaigns, resolveInWorkspace, scanGallery, searchLore } from './campaigns'
+import { listCampaigns, resolveInWorkspace, scanGallery } from './campaigns'
+import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
 import { removeSectionFromText } from './sections'
 import { getSettings, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
 import type { AgentCtx } from './llmTools'
 import {
+  addAlias,
   addCanon,
   addHook,
   deleteCanon,
@@ -15,16 +17,24 @@ import {
   updateCanonText,
   addLoot,
   addRelation,
+  deleteEntity,
   deleteLoot,
   deleteNpc,
   deleteRelation,
+  entityForNpc,
+  getEntityById,
   getMonster,
+  listAliases,
   listCanon,
+  listEntities,
   listHooks,
   listLoot,
   listMonsters,
   listNpcs,
   listRelations,
+  removeAlias,
+  updateEntity,
+  upsertEntity,
   commitCombat,
   deleteCombat,
   getActiveCombat,
@@ -64,6 +74,7 @@ import type {
   CanonFact,
   CombatCommit,
   ContradictionResult,
+  DbEntity,
   DbNpc,
   LootItem,
   ManualSessionEventKind,
@@ -224,8 +235,83 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return true
   })
   ipcMain.handle('lore:search', (_e, campaign: string, query: string) =>
-    searchLore(campaign, query)
+    searchLoreFts(campaign, query)
   )
+  ipcMain.handle('lore:refresh', (_e, campaign: string) => refreshLoreIndex(campaign))
+
+  // --- entities (npc/place/faction/artifact) + aliasy + backlinky ---
+  ipcMain.handle('entity:list', (_e, campaign: string) => listEntities(campaign))
+  ipcMain.handle('entity:upsert', (_e, e: Omit<DbEntity, 'id'>) => {
+    if (!e.name.trim()) return false
+    upsertEntity({ ...e, name: e.name.trim() })
+    // npc-type entities mirror into the npc table, so NpcPanel/relace je vidí
+    if (e.type === 'npc' && isNpcName(e.name.trim())) {
+      upsertNpc({
+        campaign: e.campaign,
+        name: e.name.trim(),
+        role: e.role,
+        status: e.status || 'alive',
+        canon: 0,
+        notes: e.notes
+      })
+    }
+    return true
+  })
+  ipcMain.handle(
+    'entity:update',
+    (_e, id: number, fields: { name?: string; role?: string; status?: string; notes?: string }) => {
+      updateEntity(id, fields)
+      return true
+    }
+  )
+  ipcMain.handle('entity:delete', (_e, id: number) => {
+    // npc-type mirror: drop the npc row too, or it would re-mirror on next doc parse
+    const row = getEntityById(id)
+    deleteEntity(id)
+    if (row?.type === 'npc') {
+      const npc = listNpcs(row.campaign).find((n) => n.name === row.name)
+      if (npc) deleteNpc(npc.id)
+    }
+    return true
+  })
+  ipcMain.handle('entity:aliases', (_e, entityId: number) => listAliases(entityId))
+  ipcMain.handle('entity:addAlias', (_e, entityId: number, alias: string) =>
+    addAlias(entityId, alias)
+  )
+  ipcMain.handle('entity:removeAlias', (_e, id: number) => {
+    removeAlias(id)
+    return true
+  })
+  /** all mentions of an entity = canonical name + all aliases, merged */
+  ipcMain.handle('entity:mentions', (_e, campaign: string, entityId: number) => {
+    const all = listEntities(campaign)
+    const entity = all.find((x) => x.id === entityId)
+    if (!entity) return []
+    return entityMentions(campaign, [entity.name, ...entity.aliases])
+  })
+  /** mentions of an NPC by name — NPC panel backlinky (name + aliasy z mirror entity) */
+  ipcMain.handle('npc:mentions', (_e, campaign: string, name: string) => {
+    const mirror = entityForNpc(campaign, name)
+    const aliases = mirror ? listAliases(mirror.id).map((a) => a.alias) : []
+    return entityMentions(campaign, [name, ...aliases])
+  })
+  /** entity id of the NPC mirror row — pro editaci aliasů v NPC detailu */
+  ipcMain.handle('npc:entityId', (_e, campaign: string, name: string) => {
+    const mirror = entityForNpc(campaign, name)
+    if (mirror) return mirror.id
+    // NPC exists in npc table but mirror missing (edge) — create it
+    const npc = listNpcs(campaign).find((n) => n.name === name)
+    if (!npc) return null
+    upsertEntity({
+      campaign,
+      type: 'npc',
+      name: npc.name,
+      role: npc.role,
+      status: npc.status,
+      notes: npc.notes
+    })
+    return entityForNpc(campaign, name)?.id ?? null
+  })
   ipcMain.handle('canon:list', (_e, campaign: string) => listCanon(campaign))
   ipcMain.handle('canon:add', (_e, f: Omit<CanonFact, 'id' | 'created_at'>) => addCanon(f))
   ipcMain.handle('canon:setStatus', (_e, id: number, status: 'confirmed' | 'proposed') => {

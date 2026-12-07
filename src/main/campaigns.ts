@@ -32,7 +32,7 @@ function kindOf(ext: string): CampaignFile['kind'] {
   return 'other'
 }
 
-function scanDir(root: string, dir: string, depth: number): CampaignFile[] {
+export function scanDir(root: string, dir: string, depth: number): CampaignFile[] {
   const out: CampaignFile[] = []
   const absDir = dir === '.' ? root : join(root, dir)
   let entries
@@ -103,10 +103,11 @@ const fold = (s: string): string =>
     .toLowerCase()
 
 /**
- * Search all markdown files of a campaign for `query` — lore backlinks.
- * Returns file/line/snippet + enclosing heading, max 100 hits.
+ * Substring grep over all campaign markdown — fallback for queries the FTS
+ * index can't express (single chars, mid-word substrings). The primary lore
+ * search is the persistent FTS5 index in `loreIndex.ts`.
  */
-export function searchLore(campaign: string, query: string): LoreHit[] {
+export function grepLore(campaign: string, query: string): LoreHit[] {
   const root = getSettings().workspaceRoot
   const q = fold(query.trim())
   if (q.length < 2) return []
