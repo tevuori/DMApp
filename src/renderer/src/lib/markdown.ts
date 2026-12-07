@@ -70,23 +70,27 @@ export function parseDocMeta(md: string): DocMeta {
   const scenes: DocMeta['scenes'] = []
   const monsters = new Map<string, DocMeta['monsters'][number]>()
   let lastH2Anchor = ''
-  const addMonster = (
+  const mergeMonster = (
     name: string,
     slug?: string,
-    count?: number,
-    heading = false,
-    anchor?: string
+    encounter?: { count: number; sectionAnchor: string },
+    anchor?: string,
+    statblockAnchor?: string
   ): void => {
     const key = name.trim().toLowerCase()
     if (!key || key.length > 45 || STRUCT_HEADING.test(name)) return
     const prev = monsters.get(key)
+    const encounters = [...(prev?.encounters ?? [])]
+    if (encounter) encounters.push(encounter)
+    const count = encounters.reduce((sum, e) => sum + e.count, 0) || undefined
     monsters.set(key, {
       name: name.trim(),
       slug: prev?.slug ?? slug,
-      count: (prev?.count ?? 0) + (count ?? 0) || undefined,
-      // statblock headings anchor to their scene; table mentions keep first
-      sectionAnchor: heading ? lastH2Anchor : (prev?.sectionAnchor ?? lastH2Anchor),
-      anchor: prev?.anchor ?? anchor
+      count,
+      sectionAnchor: prev?.sectionAnchor ?? encounter?.sectionAnchor ?? lastH2Anchor,
+      encounters: encounters.length ? encounters : undefined,
+      anchor: prev?.anchor ?? anchor,
+      statblockAnchor: prev?.statblockAnchor ?? statblockAnchor
     })
   }
 
@@ -102,7 +106,7 @@ export function parseDocMeta(md: string): DocMeta {
     if (/^\s*\|/.test(line)) {
       for (const m of line.matchAll(/\b(\d{1,2})\s*×\s*([\p{L}][^\n,;|/()[\]*]{0,44})/gu)) {
         const name = m[2].replace(COUNT_TAIL, '').trim()
-        if (name.length >= 2) addMonster(name, asciiSlug(name), Number(m[1]))
+        if (name.length >= 2) mergeMonster(name, asciiSlug(name), { count: Number(m[1]), sectionAnchor: lastH2Anchor })
       }
     }
 
@@ -137,7 +141,7 @@ export function parseDocMeta(md: string): DocMeta {
     // statblock heading: `## Bone Naga — finální boss (AideDD 2014 + homebrew úpravy)`
     const sb = text.match(AIDEDD_HEADING)
     if (depth >= 2 && sb) {
-      addMonster(sb[1].trim(), statblockSlug(sb[1]), undefined, true, anchor)
+      mergeMonster(sb[1].trim(), statblockSlug(sb[1]), undefined, anchor, anchor)
       continue
     }
 
@@ -155,9 +159,9 @@ export function parseDocMeta(md: string): DocMeta {
       const paren = text.match(MON_PAREN_RE)
       if (paren) {
         const hint = parenSlugHint(paren[2])
-        if (hint) addMonster(paren[1].trim(), hint, undefined, true)
+        if (hint) mergeMonster(paren[1].trim(), hint, undefined, anchor)
       } else if (NAME_RE.test(text)) {
-        addMonster(text, asciiSlug(text), undefined, true)
+        mergeMonster(text, asciiSlug(text), undefined, anchor)
       }
     }
   }

@@ -4,6 +4,9 @@ import { mkdirSync } from 'fs'
 import { join } from 'path'
 import type {
   CanonFact,
+  CombatCommit,
+  CombatEvent,
+  CombatState,
   DbNpc,
   Hook,
   LootItem,
@@ -21,6 +24,7 @@ export function getDb(): Database.Database {
   mkdirSync(dir, { recursive: true })
   db = new Database(join(dir, 'dmapp.db'))
   db.pragma('journal_mode = WAL')
+  db.pragma('foreign_keys = ON')
   db.exec(`
     CREATE TABLE IF NOT EXISTS npc (
       id INTEGER PRIMARY KEY,
@@ -97,6 +101,33 @@ export function getDb(): Database.Database {
       response TEXT DEFAULT '',
       ts TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS combat (
+      id TEXT PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      file_rel TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL CHECK(status IN ('setup','active','finished')),
+      round INTEGER NOT NULL DEFAULT 0,
+      active_id TEXT,
+      state_json TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS combat_event (
+      id INTEGER PRIMARY KEY,
+      combat_id TEXT NOT NULL REFERENCES combat(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      file_rel TEXT NOT NULL DEFAULT '',
+      round INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      actor TEXT DEFAULT '',
+      target TEXT DEFAULT '',
+      text TEXT NOT NULL,
+      data_json TEXT DEFAULT '{}',
+      ts TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS combat_lookup ON combat(campaign, file_rel, status, updated_at);
+    CREATE INDEX IF NOT EXISTS combat_event_lookup ON combat_event(combat_id, id);
     CREATE TABLE IF NOT EXISTS session_run (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -446,4 +477,121 @@ export function listMonsters(): { slug: string; name: string; fetched_at: string
   return getDb()
     .prepare('SELECT slug, name, fetched_at FROM monster ORDER BY name')
     .all() as { slug: string; name: string; fetched_at: string }[]
+}
+
+// ---- combat tracker persistence ----
+
+interface CombatRow {
+  id: string
+  campaign: string
+  file_rel: string
+  name: string
+  status: CombatState['status']
+  round: number
+  active_id: string | null
+  state_json: string
+}
+
+interface CombatEventRow {
+  id: number
+  combat_id: string
+  campaign: string
+  file_rel: string
+  round: number
+  kind: CombatEvent['kind']
+  actor: string
+  target: string
+  text: string
+  data_json: string
+  ts: string
+}
+
+function combatFromRow(row: CombatRow): CombatState {
+  const state = JSON.parse(row.state_json) as CombatState
+  return {
+    ...state,
+    id: row.id,
+    campaign: row.campaign,
+    fileRel: row.file_rel,
+    name: row.name,
+    status: row.status,
+    round: row.round,
+    activeId: row.active_id
+  }
+}
+
+export function saveCombatState(state: CombatState): void {
+  getDb()
+    .prepare(
+      `INSERT INTO combat (id, campaign, file_rel, name, status, round, active_id, state_json, created_at, updated_at)
+       VALUES (@id, @campaign, @fileRel, @name, @status, @round, @activeId, @stateJson, @createdAt, @updatedAt)
+       ON CONFLICT(id) DO UPDATE SET
+         campaign = excluded.campaign,
+         file_rel = excluded.file_rel,
+         name = excluded.name,
+         status = excluded.status,
+         round = excluded.round,
+         active_id = excluded.active_id,
+         state_json = excluded.state_json,
+         updated_at = excluded.updated_at`
+    )
+    .run({ ...state, activeId: state.activeId ?? null, stateJson: JSON.stringify(state) })
+}
+
+export function getActiveCombat(campaign: string, fileRel: string): CombatState | null {
+  const row = getDb()
+    .prepare(
+      `SELECT * FROM combat
+       WHERE campaign = ? AND file_rel = ? AND status IN ('setup','active')
+       ORDER BY updated_at DESC LIMIT 1`
+    )
+    .get(campaign, fileRel) as CombatRow | undefined
+  return row ? combatFromRow(row) : null
+}
+
+export function getCombatEvents(combatId: string, limit = 500): CombatEvent[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM combat_event WHERE combat_id = ? ORDER BY id DESC LIMIT ?')
+    .all(combatId, limit > 0 ? limit : -1) as CombatEventRow[]
+  return rows.reverse().map((r) => ({
+    id: r.id,
+    combatId: r.combat_id,
+    campaign: r.campaign,
+    fileRel: r.file_rel,
+    round: r.round,
+    kind: r.kind,
+    actor: r.actor,
+    target: r.target,
+    text: r.text,
+    dataJson: r.data_json,
+    ts: r.ts
+  }))
+}
+
+export function commitCombat(commit: CombatCommit): void {
+  const insertEvent = getDb().prepare(
+    `INSERT INTO combat_event
+      (combat_id, campaign, file_rel, round, kind, actor, target, text, data_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  getDb().transaction(() => {
+    saveCombatState(commit.state)
+    for (const ev of commit.events) {
+      insertEvent.run(
+        ev.combatId,
+        ev.campaign,
+        ev.fileRel,
+        ev.round,
+        ev.kind,
+        ev.actor ?? '',
+        ev.target ?? '',
+        ev.text,
+        ev.dataJson ?? '{}'
+      )
+    }
+  })()
+}
+
+export function deleteCombat(id: string): void {
+  getDb().prepare('DELETE FROM combat WHERE id = ?').run(id)
 }

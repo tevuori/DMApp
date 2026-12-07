@@ -21,6 +21,10 @@ import {
   listMonsters,
   listNpcs,
   listRelations,
+  commitCombat,
+  deleteCombat,
+  getActiveCombat,
+  getCombatEvents,
   listRecentSessions,
   listSessionEvents,
   recordRoll,
@@ -41,6 +45,7 @@ import type {
   AppSettings,
   ChatMessage,
   CanonFact,
+  CombatCommit,
   DbNpc,
   LootItem,
   ManualSessionEventKind
@@ -247,6 +252,18 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('monster:toMarkdown', (_e, m: Parameters<typeof monsterToMarkdown>[0]) =>
     monsterToMarkdown(m)
   )
+  ipcMain.handle('combat:loadActive', (_e, campaign: string, fileRel: string) =>
+    getActiveCombat(campaign, fileRel)
+  )
+  ipcMain.handle('combat:events', (_e, combatId: string, limit?: number) => getCombatEvents(combatId, limit))
+  ipcMain.handle('combat:commit', (_e, commit: CombatCommit) => {
+    commitCombat(commit)
+    return true
+  })
+  ipcMain.handle('combat:delete', (_e, combatId: string) => {
+    deleteCombat(combatId)
+    return true
+  })
   ipcMain.handle(
     'rolls:log',
     (_e, entry: { expression: string; total: number; detail: string; label: string }) => {
