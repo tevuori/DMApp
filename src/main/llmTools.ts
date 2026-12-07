@@ -2,7 +2,19 @@ import { readFileSync, writeFileSync } from 'fs'
 import { resolveInWorkspace, searchLore } from './campaigns'
 import { insertAfterHeading } from './sections'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
-import { addCanon, addHook, addLoot, getMonster, recordRoll, saveMonster } from './db'
+import {
+  addCanon,
+  addHook,
+  addLoot,
+  addPcCondition,
+  damagePc,
+  findPcByName,
+  getMonster,
+  healPc,
+  recordRoll,
+  removePcCondition,
+  saveMonster
+} from './db'
 
 export interface AgentCtx {
   campaignId?: string | null
@@ -128,6 +140,55 @@ export const TOOLS = [
           label: { type: 'string', description: 'popisek hodu (nepovinné)' }
         },
         required: ['expression']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'damage_pc',
+      description:
+        'Udeří hráčskou postavu — sníží jí aktuální HP o zadané poškození (clamp na 0) a zapíše do live session logu.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pc: { type: 'string', description: 'jméno postavy (stačí část)' },
+          amount: { type: 'number', description: 'poškození v HP' }
+        },
+        required: ['pc', 'amount']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'heal_pc',
+      description:
+        'Vyléčí hráčskou postavu — zvýší jí aktuální HP (max. do max HP) a zapíše do live session logu.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pc: { type: 'string', description: 'jméno postavy (stačí část)' },
+          amount: { type: 'number', description: 'léčení v HP' }
+        },
+        required: ['pc', 'amount']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'pc_condition',
+      description:
+        'Přidá nebo odebere stav/zranění hráčské postavy (např. "otrávená", "zlomená ruka").',
+      parameters: {
+        type: 'object',
+        properties: {
+          pc: { type: 'string', description: 'jméno postavy (stačí část)' },
+          condition: { type: 'string', description: 'název stavu' },
+          action: { type: 'string', description: '"add" (default) nebo "remove"' }
+        },
+        required: ['pc', 'condition']
       }
     }
   }
@@ -274,6 +335,35 @@ export async function execTool(
       })
       actions.push(`🎲 ${count}d${sides} = ${total}`)
       return `Hod ${count}d${sides}${mod ? ` ${mod > 0 ? '+' : ''}${mod}` : ''}: ${detail} = **${total}**${label ? ` (${label})` : ''}`
+    }
+
+    case 'damage_pc':
+    case 'heal_pc': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const pc = findPcByName(ctx.campaignId, str('pc'))
+      if (!pc) return `Postava "${str('pc')}" nenalezena v družině.`
+      const amount = Number(args.amount)
+      if (!Number.isFinite(amount) || amount <= 0) return 'Neplatné množství HP.'
+      const updated = name === 'damage_pc' ? damagePc(pc.id, amount) : healPc(pc.id, amount)
+      if (!updated) return 'Zápis se nepovedl.'
+      const verb = name === 'damage_pc' ? 'zasažena' : 'vyléčena'
+      actions.push(
+        `${name === 'damage_pc' ? '🩸' : '💚'} ${pc.name}: ${name === 'damage_pc' ? '-' : '+'}${amount} HP → ${updated.hp}/${updated.maxHp}`
+      )
+      return `${pc.name} ${verb}: HP ${updated.hp}/${updated.maxHp}.`
+    }
+
+    case 'pc_condition': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const pc = findPcByName(ctx.campaignId, str('pc'))
+      if (!pc) return `Postava "${str('pc')}" nenalezena v družině.`
+      const cond = str('condition')
+      if (!cond) return 'Prázdný stav.'
+      const remove = str('action') === 'remove'
+      const updated = remove ? removePcCondition(pc.id, cond) : addPcCondition(pc.id, cond)
+      if (!updated) return 'Zápis se nepovedl.'
+      actions.push(`🤕 ${pc.name}: stav „${cond}“ ${remove ? 'odebrán' : 'přidán'}`)
+      return `${pc.name}: stav „${cond}“ ${remove ? 'odebrán' : 'přidán'}.`
     }
 
     default:

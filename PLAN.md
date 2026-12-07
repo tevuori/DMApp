@@ -82,6 +82,20 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   žádá atomické kanonické návrhy, review checkboxy jsou editovatelné,
   zápis deduplikuje proti existujícímu kanonu
 
+- ~~správa družiny (PC)~~ ✅ 🧝 tab: PC jako first-class entity v SQLite
+  (`pc` + `pc_item` tabulky) — jméno, hráč, povolání/level, AC, HP,
+  bonusy Vnímání/Vhled/Pátrání, jazyky, inventář s attunement flagy
+  (limit 3 attunované předměty vynucený v DB vrstvě); damage/heal s
+  clamp 0..maxHP, stavy/zranění jako čhipy — vše se zapisuje do live
+  session logu (pc_damage/pc_heal/pc_condition); session panel ukazuje
+  kolapsibilní tabulku „Pasivní smysly družiny“ (👁/🧠/🔍 = 10+bonus,
+  řazeno dle Vnímání, s HP) + hook loot holder a canon fact mají datalist
+  postav (volný text zůstává jako fallback), canon_fact má nový sloupec
+  `pc` (migrace ALTER TABLE); IPC `party:getSnapshot` vrací počet, levele,
+  ø level a XP rozpočty (DMG thresholdy easy/medium/hard/deadly) pro
+  odhad obtížnosti encounterů; LLM tools `damage_pc`/`heal_pc`/
+  `pc_condition` (lookup postavy case-insensitive exact→partial)
+
 ## Poznámky k LLM
 
 - opencode free chat modely vrací HTTP 403 mimo OpenCode klienta — pro appku

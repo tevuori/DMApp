@@ -9,8 +9,9 @@ import { NpcPanel } from './NpcPanel'
 import { LootPanel } from './LootPanel'
 import { CombatPanel } from './CombatPanel'
 import { CanonPanel } from './CanonPanel'
+import { PartyPanel } from './PartyPanel'
 
-type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'canon' | 'loot' | 'assets' | 'chat'
+type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'party' | 'canon' | 'loot' | 'assets' | 'chat'
 
 interface Props {
   campaignId: string | null
@@ -38,6 +39,7 @@ export function RightPanel(props: Props): React.JSX.Element {
             ['dice', '🎲'],
             ['monster', '👹'],
             ['npc', '👤'],
+            ['party', '🧝'],
             ['canon', '📜'],
             ['loot', '🎒'],
             ['assets', '🖼'],
@@ -87,6 +89,7 @@ export function RightPanel(props: Props): React.JSX.Element {
             onOpenFile={props.onOpenFile}
           />
         )}
+        {tab === 'party' && <PartyPanel campaignId={props.campaignId} />}
         {tab === 'canon' && (
             <CanonPanel
               campaignId={props.campaignId}

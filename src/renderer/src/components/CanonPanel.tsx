@@ -85,6 +85,12 @@ export function CanonPanel({ campaignId, fileRel, onOpenFile }: Props): React.JS
     result: ContradictionResult
   } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pc, setPc] = useState('')
+  const [pcs, setPcs] = useState<{ name: string }[]>([])
+
+  useEffect(() => {
+    if (campaignId) window.api.listPcs(campaignId).then(setPcs)
+  }, [campaignId])
 
   const reload = useCallback((): void => {
     if (campaignId) window.api.listCanon(campaignId).then(setFacts)
@@ -104,7 +110,8 @@ export function CanonPanel({ campaignId, fileRel, onOpenFile }: Props): React.JS
       fact: text,
       status,
       source: 'manual',
-      source_ref: fileRel ?? ''
+      source_ref: fileRel ?? '',
+      pc: pc.trim()
     })) as number
     reload()
     afterInsert?.(id)
@@ -149,7 +156,8 @@ export function CanonPanel({ campaignId, fileRel, onOpenFile }: Props): React.JS
       fact: pendingAdd.text,
       status: 'proposed',
       source: 'manual',
-      source_ref: fileRel ?? ''
+      source_ref: fileRel ?? '',
+      pc: pc.trim()
     })) as number
     await window.api.mergeCanon(dupe.id, newId, merged)
     setPendingAdd(null)
@@ -196,6 +204,18 @@ export function CanonPanel({ campaignId, fileRel, onOpenFile }: Props): React.JS
           onChange={(e) => setSession(e.target.value)}
           className="session-input"
         />
+        <input
+          placeholder="postava (nepovinné)"
+          list="canon-pc-list"
+          value={pc}
+          onChange={(e) => setPc(e.target.value)}
+          className="session-input"
+        />
+        <datalist id="canon-pc-list">
+          {pcs.map((p) => (
+            <option key={p.name} value={p.name} />
+          ))}
+        </datalist>
         <textarea
           placeholder="Nový fakt / potvrzený stav…"
           value={draft}
@@ -320,6 +340,7 @@ export function CanonPanel({ campaignId, fileRel, onOpenFile }: Props): React.JS
             )}
             <div className="canon-meta muted small">
               {f.session && <span>{f.session}</span>}
+              {f.pc && <span>🧝 {f.pc}</span>}
               {f.source && <span>{f.source}</span>}
               {f.source_ref && (
                 <SourceLink sourceRef={f.source_ref} campaignId={campaignId} onOpenFile={onOpenFile} />
