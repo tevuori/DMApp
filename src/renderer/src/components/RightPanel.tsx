@@ -8,8 +8,9 @@ import { AssetPanel } from './AssetPanel'
 import { NpcPanel } from './NpcPanel'
 import { LootPanel } from './LootPanel'
 import { CombatPanel } from './CombatPanel'
+import { PartyPanel } from './PartyPanel'
 
-type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'canon' | 'loot' | 'assets' | 'chat'
+type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'party' | 'canon' | 'loot' | 'assets' | 'chat'
 
 interface Props {
   campaignId: string | null
@@ -37,6 +38,7 @@ export function RightPanel(props: Props): React.JSX.Element {
             ['dice', '🎲'],
             ['monster', '👹'],
             ['npc', '👤'],
+            ['party', '🧝'],
             ['canon', '📜'],
             ['loot', '🎒'],
             ['assets', '🖼'],
@@ -86,6 +88,7 @@ export function RightPanel(props: Props): React.JSX.Element {
             onOpenFile={props.onOpenFile}
           />
         )}
+        {tab === 'party' && <PartyPanel campaignId={props.campaignId} />}
         {tab === 'canon' && <CanonPanel campaignId={props.campaignId} />}
         {tab === 'loot' && <LootPanel campaignId={props.campaignId} />}
         {tab === 'assets' && (
@@ -115,11 +118,16 @@ function CanonPanel({ campaignId }: { campaignId: string | null }): React.JSX.El
   const [facts, setFacts] = useState<CanonFact[]>([])
   const [draft, setDraft] = useState('')
   const [session, setSession] = useState('')
+  const [pc, setPc] = useState('')
+  const [pcs, setPcs] = useState<{ name: string }[]>([])
 
   const reload = (): void => {
     if (campaignId) window.api.listCanon(campaignId).then(setFacts)
   }
   useEffect(reload, [campaignId])
+  useEffect(() => {
+    if (campaignId) window.api.listPcs(campaignId).then(setPcs)
+  }, [campaignId])
 
   if (!campaignId) return <p className="muted">Vyber kampaň.</p>
   return (
@@ -131,6 +139,18 @@ function CanonPanel({ campaignId }: { campaignId: string | null }): React.JSX.El
           onChange={(e) => setSession(e.target.value)}
           className="session-input"
         />
+        <input
+          placeholder="postava (nepovinné)"
+          list="canon-pc-list"
+          value={pc}
+          onChange={(e) => setPc(e.target.value)}
+          className="session-input"
+        />
+        <datalist id="canon-pc-list">
+          {pcs.map((p) => (
+            <option key={p.name} value={p.name} />
+          ))}
+        </datalist>
         <textarea
           placeholder="Nový fakt / potvrzený stav…"
           value={draft}
@@ -145,9 +165,11 @@ function CanonPanel({ campaignId }: { campaignId: string | null }): React.JSX.El
               session,
               fact: draft.trim(),
               status: 'confirmed',
-              source: 'manual'
+              source: 'manual',
+              pc: pc.trim()
             })
             setDraft('')
+            setPc('')
             reload()
           }}
         >
@@ -172,7 +194,7 @@ function CanonPanel({ campaignId }: { campaignId: string | null }): React.JSX.El
           <div>
             <div>{f.fact}</div>
             <div className="muted small">
-              {f.session} {f.source && `· ${f.source}`}
+              {f.session} {f.pc && `· 🧝 ${f.pc}`} {f.source && `· ${f.source}`}
             </div>
           </div>
         </div>

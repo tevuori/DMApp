@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DocMeta, DocScene, Hook, SessionRun } from '../../../shared/types'
+import type { DocMeta, DocScene, Hook, PlayerCharacter, SessionRun } from '../../../shared/types'
 import { SessionLog } from './SessionLog'
 import { parseRecapDraft, serializeSessionEvents, type RecapDraft } from '../lib/sessionRecap'
+import { passiveScore } from '../../../shared/partyMath'
 
 interface Props {
   campaignId: string | null
@@ -87,6 +88,19 @@ export function SessionPanel({
 
   useEffect(() => {
     if (campaignId) window.api.listHooks(campaignId).then(setHooks)
+  }, [campaignId])
+
+  // party PCs — passive skill surfacing + hook assignment dropdown
+  const [pcs, setPcs] = useState<PlayerCharacter[]>([])
+  const [showPassives, setShowPassives] = useState(true)
+  useEffect(() => {
+    if (!campaignId) return
+    const load = (): void => {
+      window.api.listPcs(campaignId).then(setPcs)
+    }
+    load()
+    const t = setInterval(load, 15000)
+    return () => clearInterval(t)
   }, [campaignId])
 
   const soundtrack = useMemo(() => extractSoundtrack(docContent), [docContent])
@@ -372,6 +386,44 @@ export function SessionPanel({
         </div>
       )}
 
+      {pcs.length > 0 && (
+        <>
+          <h4 className="panel-h">
+            <button className="ghost small-btn" onClick={() => setShowPassives(!showPassives)}>
+              {showPassives ? '▾' : '▸'} Pasivní smysly družiny
+            </button>
+          </h4>
+          {showPassives && (
+            <table className="passive-table">
+              <thead>
+                <tr>
+                  <th>postava</th>
+                  <th title="Pasivní Vnímání">👁 Vnímání</th>
+                  <th title="Pasivní Vhled">🧠 Vhled</th>
+                  <th title="Pasivní Pátrání">🔍 Pátrání</th>
+                  <th>HP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...pcs]
+                  .sort((a, b) => passiveScore(b.percBonus) - passiveScore(a.percBonus))
+                  .map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.name}</td>
+                      <td className="pv">{passiveScore(p.percBonus)}</td>
+                      <td className="pv">{passiveScore(p.insBonus)}</td>
+                      <td className="pv">{passiveScore(p.invBonus)}</td>
+                      <td className={p.hp === 0 ? 'error' : ''}>
+                        {p.hp}/{p.maxHp}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+
       <SessionLog
         campaignId={campaignId}
         fileRel={fileRel}
@@ -457,10 +509,16 @@ export function SessionPanel({
         <div className="hook-add">
           <input
             placeholder="PC (nepovinné)"
+            list="hook-pc-list"
             value={hookPc}
             onChange={(e) => setHookPc(e.target.value)}
             className="hook-pc"
           />
+          <datalist id="hook-pc-list">
+            {pcs.map((p) => (
+              <option key={p.id} value={p.name} />
+            ))}
+          </datalist>
           <input
             placeholder="co dohrát / nezapomenout…"
             value={hookText}

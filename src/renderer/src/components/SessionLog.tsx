@@ -20,7 +20,10 @@ const KIND_ICON: Record<SessionEvent['kind'], string> = {
   monster_kill: '☠',
   loot_add: '🎒',
   loot_status: '🎒',
-  npc_status: '👤'
+  npc_status: '👤',
+  pc_damage: '🩸',
+  pc_heal: '💚',
+  pc_condition: '🤕'
 }
 
 const QUICK_PREFIXES = ['party jedná s ', 'zabili ', 'získali ', 'důležité: ', 'hook: ']

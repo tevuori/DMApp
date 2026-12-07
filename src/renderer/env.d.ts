@@ -18,7 +18,10 @@ import type {
   NpcRelation,
   SessionEvent,
   ManualSessionEventKind,
-  SessionRun
+  SessionRun,
+  PartySnapshot,
+  PcItem,
+  PlayerCharacter
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -109,6 +112,24 @@ export interface DmApi {
     text: string,
     data?: unknown
   ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  listPcs(campaign: string): Promise<PlayerCharacter[]>
+  addPc(p: Omit<PlayerCharacter, 'id'>): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  updatePc(id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>): Promise<boolean>
+  deletePc(id: number): Promise<boolean>
+  damagePc(id: number, amount: number): Promise<PlayerCharacter | null>
+  healPc(id: number, amount: number): Promise<PlayerCharacter | null>
+  addPcCondition(id: number, condition: string): Promise<PlayerCharacter | null>
+  removePcCondition(id: number, condition: string): Promise<PlayerCharacter | null>
+  listPcItems(pcId: number): Promise<PcItem[]>
+  addPcItem(
+    pcId: number,
+    item: string,
+    note: string,
+    attuned: boolean
+  ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  deletePcItem(id: number): Promise<boolean>
+  setPcItemAttuned(id: number, attuned: boolean): Promise<boolean>
+  getPartySnapshot(campaign: string): Promise<PartySnapshot>
 }
 
 declare global {

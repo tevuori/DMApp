@@ -37,7 +37,20 @@ import {
   getActiveSession,
   addSessionEvent,
   updateNpc,
-  upsertNpc
+  upsertNpc,
+  addPc,
+  addPcCondition,
+  addPcItem,
+  damagePc,
+  deletePc,
+  deletePcItem,
+  getPartySnapshot,
+  healPc,
+  listPcItems,
+  listPcs,
+  removePcCondition,
+  setPcItemAttuned,
+  updatePc
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { scanAssets } from './assets'
@@ -48,7 +61,8 @@ import type {
   CombatCommit,
   DbNpc,
   LootItem,
-  ManualSessionEventKind
+  ManualSessionEventKind,
+  PlayerCharacter
 } from '../shared/types'
 
 const watchers = new Map<string, FSWatcher>()
@@ -271,6 +285,54 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       return true
     }
   )
+
+  // --- party / PCs ---
+  ipcMain.handle('party:list', (_e, campaign: string) => listPcs(campaign))
+  ipcMain.handle('party:add', (_e, p: Omit<PlayerCharacter, 'id'>) => {
+    try {
+      return { ok: true, id: addPc(p) }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle(
+    'party:update',
+    (_e, id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>) => {
+      updatePc(id, fields)
+      return true
+    }
+  )
+  ipcMain.handle('party:delete', (_e, id: number) => {
+    deletePc(id)
+    return true
+  })
+  ipcMain.handle('party:damage', (_e, id: number, amount: number) => damagePc(id, amount))
+  ipcMain.handle('party:heal', (_e, id: number, amount: number) => healPc(id, amount))
+  ipcMain.handle('party:addCondition', (_e, id: number, condition: string) =>
+    addPcCondition(id, condition)
+  )
+  ipcMain.handle('party:removeCondition', (_e, id: number, condition: string) =>
+    removePcCondition(id, condition)
+  )
+  ipcMain.handle('party:listItems', (_e, pcId: number) => listPcItems(pcId))
+  ipcMain.handle(
+    'party:addItem',
+    (_e, pcId: number, item: string, note: string, attuned: boolean) => {
+      try {
+        return { ok: true, id: addPcItem(pcId, item, note, attuned) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+  ipcMain.handle('party:deleteItem', (_e, id: number) => {
+    deletePcItem(id)
+    return true
+  })
+  ipcMain.handle('party:setAttuned', (_e, id: number, attuned: boolean) =>
+    setPcItemAttuned(id, attuned)
+  )
+  ipcMain.handle('party:getSnapshot', (_e, campaign: string) => getPartySnapshot(campaign))
 
   // --- live session log ---
   ipcMain.handle(

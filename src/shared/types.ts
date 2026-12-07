@@ -122,6 +122,47 @@ export interface CanonFact {
   fact: string
   status: 'confirmed' | 'proposed'
   source: string
+  /** PC name the fact is tied to, '' when general */
+  pc?: string
+}
+
+// ---- party / player characters ----
+
+export interface PlayerCharacter {
+  id: number
+  campaign: string
+  name: string
+  player: string
+  className: string
+  level: number
+  ac: number
+  maxHp: number
+  hp: number
+  /** skill modifiers — passive score = 10 + bonus */
+  percBonus: number
+  insBonus: number
+  invBonus: number
+  languages: string
+  /** JSON array of active condition/injury names */
+  conditions: string
+  notes: string
+}
+
+export interface PcItem {
+  id: number
+  pc_id: number
+  item: string
+  attuned: number
+  note: string
+}
+
+/** party composition consumed by encounter difficulty estimation */
+export interface PartySnapshot {
+  count: number
+  levels: number[]
+  averageLevel: number
+  /** sum of XP budget thresholds per difficulty (DMG-style) */
+  xpBudget: { easy: number; medium: number; hard: number; deadly: number }
 }
 
 export interface Hook {
@@ -153,6 +194,9 @@ export type SessionEventKind =
   | 'loot_add'
   | 'loot_status'
   | 'npc_status'
+  | 'pc_damage'
+  | 'pc_heal'
+  | 'pc_condition'
 
 export type ManualSessionEventKind = Extract<SessionEventKind, 'note' | 'monster_kill'>
 

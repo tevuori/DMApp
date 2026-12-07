@@ -10,7 +10,10 @@ import type {
   Hook,
   LootItem,
   MonsterStatblock,
-  ManualSessionEventKind
+  ManualSessionEventKind,
+  PartySnapshot,
+  PcItem,
+  PlayerCharacter
 } from '../shared/types'
 
 const api = {
@@ -95,7 +98,31 @@ const api = {
     ipcRenderer.invoke('session:listRecent', campaign, fileRel, limit),
   listSessionEvents: (sessionId: number) => ipcRenderer.invoke('session:events', sessionId),
   addSessionEvent: (sessionId: number, kind: ManualSessionEventKind, text: string, data?: unknown) =>
-    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data)
+    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data),
+  // --- party / PCs ---
+  listPcs: (campaign: string): Promise<PlayerCharacter[]> =>
+    ipcRenderer.invoke('party:list', campaign),
+  addPc: (p: Omit<PlayerCharacter, 'id'>) => ipcRenderer.invoke('party:add', p),
+  updatePc: (id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>) =>
+    ipcRenderer.invoke('party:update', id, fields),
+  deletePc: (id: number) => ipcRenderer.invoke('party:delete', id),
+  damagePc: (id: number, amount: number): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:damage', id, amount),
+  healPc: (id: number, amount: number): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:heal', id, amount),
+  addPcCondition: (id: number, condition: string): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:addCondition', id, condition),
+  removePcCondition: (id: number, condition: string): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:removeCondition', id, condition),
+  listPcItems: (pcId: number): Promise<PcItem[]> =>
+    ipcRenderer.invoke('party:listItems', pcId),
+  addPcItem: (pcId: number, item: string, note: string, attuned: boolean) =>
+    ipcRenderer.invoke('party:addItem', pcId, item, note, attuned),
+  deletePcItem: (id: number) => ipcRenderer.invoke('party:deleteItem', id),
+  setPcItemAttuned: (id: number, attuned: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('party:setAttuned', id, attuned),
+  getPartySnapshot: (campaign: string): Promise<PartySnapshot> =>
+    ipcRenderer.invoke('party:getSnapshot', campaign)
 }
 
 export type DmApi = typeof api

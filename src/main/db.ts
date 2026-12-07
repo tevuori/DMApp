@@ -11,10 +11,14 @@ import type {
   Hook,
   LootItem,
   NpcRelation,
+  PartySnapshot,
+  PcItem,
+  PlayerCharacter,
   SessionEvent,
   SessionEventKind,
   SessionRun
 } from '../shared/types'
+import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
 
 let db: Database.Database | null = null
 
@@ -146,7 +150,10 @@ export function getDb(): Database.Database {
         'monster_kill',
         'loot_add',
         'loot_status',
-        'npc_status'
+        'npc_status',
+        'pc_damage',
+        'pc_heal',
+        'pc_condition'
       )),
       text TEXT NOT NULL,
       data TEXT DEFAULT '{}',
@@ -156,6 +163,32 @@ export function getDb(): Database.Database {
       ON session_event(session_id, id);
     CREATE INDEX IF NOT EXISTS session_run_active_idx
       ON session_run(ended_at);
+    CREATE TABLE IF NOT EXISTS pc (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      name TEXT NOT NULL,
+      player TEXT DEFAULT '',
+      class_name TEXT DEFAULT '',
+      level INTEGER DEFAULT 1,
+      ac INTEGER DEFAULT 10,
+      max_hp INTEGER DEFAULT 1,
+      hp INTEGER DEFAULT 1,
+      perc_bonus INTEGER DEFAULT 0,
+      ins_bonus INTEGER DEFAULT 0,
+      inv_bonus INTEGER DEFAULT 0,
+      languages TEXT DEFAULT '',
+      conditions TEXT DEFAULT '[]',
+      notes TEXT DEFAULT '',
+      UNIQUE(campaign, name)
+    );
+    CREATE TABLE IF NOT EXISTS pc_item (
+      id INTEGER PRIMARY KEY,
+      pc_id INTEGER NOT NULL REFERENCES pc(id) ON DELETE CASCADE,
+      item TEXT NOT NULL,
+      attuned INTEGER DEFAULT 0,
+      note TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS pc_item_pc_idx ON pc_item(pc_id);
     CREATE VIRTUAL TABLE IF NOT EXISTS canon_fts USING fts5(
       fact, campaign, session, content='canon_fact', content_rowid='id'
     );
@@ -168,7 +201,16 @@ export function getDb(): Database.Database {
       VALUES ('delete', old.id, old.fact, old.campaign, old.session);
     END;
   `)
+  migrateCanonPc(db)
   return db
+}
+
+/** older DBs lack the canon_fact.pc column — add it in place */
+function migrateCanonPc(database: Database.Database): void {
+  const cols = database.prepare('PRAGMA table_info(canon_fact)').all() as { name: string }[]
+  if (!cols.some((c) => c.name === 'pc')) {
+    database.exec("ALTER TABLE canon_fact ADD COLUMN pc TEXT DEFAULT ''")
+  }
 }
 
 // ---- live session log ----
@@ -179,7 +221,10 @@ const SESSION_EVENT_KINDS = new Set<SessionEventKind>([
   'monster_kill',
   'loot_add',
   'loot_status',
-  'npc_status'
+  'npc_status',
+  'pc_damage',
+  'pc_heal',
+  'pc_condition'
 ])
 
 const LOOT_STATUS_CS: Record<LootItem['status'], string> = {
@@ -332,9 +377,9 @@ export function listCanon(campaign: string): CanonFact[] {
 export function addCanon(f: Omit<CanonFact, 'id'>): number {
   return getDb()
     .prepare(
-      'INSERT INTO canon_fact (campaign, session, fact, status, source) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO canon_fact (campaign, session, fact, status, source, pc) VALUES (?, ?, ?, ?, ?, ?)'
     )
-    .run(f.campaign, f.session, f.fact, f.status, f.source).lastInsertRowid as number
+    .run(f.campaign, f.session, f.fact, f.status, f.source, f.pc ?? '').lastInsertRowid as number
 }
 
 export function setCanonStatus(id: number, status: 'confirmed' | 'proposed'): void {
@@ -594,4 +639,235 @@ export function commitCombat(commit: CombatCommit): void {
 
 export function deleteCombat(id: string): void {
   getDb().prepare('DELETE FROM combat WHERE id = ?').run(id)
+}
+
+// ---- party / player characters ----
+
+interface PcRow {
+  id: number
+  campaign: string
+  name: string
+  player: string
+  class_name: string
+  level: number
+  ac: number
+  max_hp: number
+  hp: number
+  perc_bonus: number
+  ins_bonus: number
+  inv_bonus: number
+  languages: string
+  conditions: string
+  notes: string
+}
+
+function pcFromRow(r: PcRow): PlayerCharacter {
+  return {
+    id: r.id,
+    campaign: r.campaign,
+    name: r.name,
+    player: r.player,
+    className: r.class_name,
+    level: r.level,
+    ac: r.ac,
+    maxHp: r.max_hp,
+    hp: r.hp,
+    percBonus: r.perc_bonus,
+    insBonus: r.ins_bonus,
+    invBonus: r.inv_bonus,
+    languages: r.languages,
+    conditions: r.conditions,
+    notes: r.notes
+  }
+}
+
+function getPcRow(id: number): PcRow | undefined {
+  return getDb().prepare('SELECT * FROM pc WHERE id = ?').get(id) as PcRow | undefined
+}
+
+export function listPcs(campaign: string): PlayerCharacter[] {
+  return (getDb()
+    .prepare('SELECT * FROM pc WHERE campaign = ? ORDER BY name COLLATE NOCASE')
+    .all(campaign) as PcRow[]).map(pcFromRow)
+}
+
+/** case-insensitive lookup by exact/partial name inside one campaign (LLM tools) */
+export function findPcByName(campaign: string, name: string): PlayerCharacter | null {
+  const needle = name.trim().toLowerCase()
+  if (!needle) return null
+  const all = listPcs(campaign)
+  return (
+    all.find((p) => p.name.toLowerCase() === needle) ??
+    all.find((p) => p.name.toLowerCase().includes(needle)) ??
+    null
+  )
+}
+
+export function getPc(id: number): PlayerCharacter | null {
+  const row = getPcRow(id)
+  return row ? pcFromRow(row) : null
+}
+
+export function addPc(p: Omit<PlayerCharacter, 'id'>): number {
+  if (!p.name.trim()) throw new Error('Postava musí mít jméno.')
+  return getDb()
+    .prepare(
+      `INSERT INTO pc (campaign, name, player, class_name, level, ac, max_hp, hp,
+        perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes)
+       VALUES (@campaign, @name, @player, @className, @level, @ac, @maxHp, @hp,
+        @percBonus, @insBonus, @invBonus, @languages, @conditions, @notes)`
+    )
+    .run({ ...p, hp: clampHp(p.hp, p.maxHp) }).lastInsertRowid as number
+}
+
+const PC_EDITABLE = new Set([
+  'name',
+  'player',
+  'className',
+  'level',
+  'ac',
+  'maxHp',
+  'hp',
+  'percBonus',
+  'insBonus',
+  'invBonus',
+  'languages',
+  'conditions',
+  'notes'
+])
+
+const PC_COLUMN: Record<string, string> = {
+  className: 'class_name',
+  maxHp: 'max_hp',
+  percBonus: 'perc_bonus',
+  insBonus: 'ins_bonus',
+  invBonus: 'inv_bonus'
+}
+
+export function updatePc(id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>): void {
+  const entries = Object.entries(fields).filter(([k]) => PC_EDITABLE.has(k))
+  if (!entries.length) return
+  const sets = entries.map(([k]) => `${PC_COLUMN[k] ?? k} = @${k}`).join(', ')
+  getDb()
+    .prepare(`UPDATE pc SET ${sets} WHERE id = @id`)
+    .run({ id, ...Object.fromEntries(entries) })
+}
+
+export function deletePc(id: number): void {
+  getDb().prepare('DELETE FROM pc WHERE id = ?').run(id)
+}
+
+/** damage a PC; clamps hp at 0, logs to the live session */
+export function damagePc(id: number, amount: number): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const dmg = Math.max(0, Math.round(amount))
+  const hpAfter = Math.max(0, row.hp - dmg)
+  getDb().prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+  if (dmg > 0) {
+    appendActiveSessionEvent(
+      'pc_damage',
+      `${row.name}: -${dmg} HP (${row.hp} → ${hpAfter})`,
+      { pcId: id, name: row.name, amount: dmg, from: row.hp, to: hpAfter },
+      row.campaign
+    )
+  }
+  return getPc(id)
+}
+
+/** heal a PC; clamps at max HP, logs to the live session */
+export function healPc(id: number, amount: number): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const heal = Math.max(0, Math.round(amount))
+  const hpAfter = Math.min(row.max_hp, row.hp + heal)
+  getDb().prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+  if (heal > 0) {
+    appendActiveSessionEvent(
+      'pc_heal',
+      `${row.name}: +${heal} HP (${row.hp} → ${hpAfter})`,
+      { pcId: id, name: row.name, amount: heal, from: row.hp, to: hpAfter },
+      row.campaign
+    )
+  }
+  return getPc(id)
+}
+
+function writePcConditions(row: PcRow, conditions: string[]): void {
+  getDb().prepare('UPDATE pc SET conditions = ? WHERE id = ?').run(JSON.stringify(conditions), row.id)
+}
+
+/** add a condition/injury to a PC (no-op when already present) */
+export function addPcCondition(id: number, condition: string): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const cond = condition.trim()
+  if (!cond) return pcFromRow(row)
+  const cur = parsePcConditions(row.conditions)
+  if (cur.some((c) => c.toLowerCase() === cond.toLowerCase())) return pcFromRow(row)
+  writePcConditions(row, [...cur, cond])
+  appendActiveSessionEvent(
+    'pc_condition',
+    `${row.name}: stav „${cond}“ přidán`,
+    { pcId: id, name: row.name, condition: cond, action: 'add' },
+    row.campaign
+  )
+  return getPc(id)
+}
+
+export function removePcCondition(id: number, condition: string): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const cur = parsePcConditions(row.conditions)
+  const next = cur.filter((c) => c !== condition)
+  if (next.length === cur.length) return pcFromRow(row)
+  writePcConditions(row, next)
+  appendActiveSessionEvent(
+    'pc_condition',
+    `${row.name}: stav „${condition}“ odebrán`,
+    { pcId: id, name: row.name, condition, action: 'remove' },
+    row.campaign
+  )
+  return getPc(id)
+}
+
+// ---- PC inventory ----
+
+export function listPcItems(pcId: number): PcItem[] {
+  return getDb()
+    .prepare('SELECT * FROM pc_item WHERE pc_id = ? ORDER BY id')
+    .all(pcId) as PcItem[]
+}
+
+export function addPcItem(pcId: number, item: string, note: string, attuned: boolean): number {
+  if (!item.trim()) throw new Error('Prázdný předmět.')
+  return getDb()
+    .prepare('INSERT INTO pc_item (pc_id, item, attuned, note) VALUES (?, ?, ?, ?)')
+    .run(pcId, item.trim(), attuned ? 1 : 0, note).lastInsertRowid as number
+}
+
+export function deletePcItem(id: number): void {
+  getDb().prepare('DELETE FROM pc_item WHERE id = ?').run(id)
+}
+
+/** toggle attunement — enforces the 3-attuned-items limit, returns false when full */
+export function setPcItemAttuned(id: number, attuned: boolean): boolean {
+  const row = getDb().prepare('SELECT * FROM pc_item WHERE id = ?').get(id) as PcItem | undefined
+  if (!row) return false
+  if (attuned && !row.attuned) {
+    const cnt = getDb()
+      .prepare('SELECT COUNT(*) AS n FROM pc_item WHERE pc_id = ? AND attuned = 1')
+      .get(row.pc_id) as { n: number }
+    if (!canAttune(cnt.n)) return false
+  }
+  getDb().prepare('UPDATE pc_item SET attuned = ? WHERE id = ?').run(attuned ? 1 : 0, id)
+  return true
+}
+
+/** party composition + XP budgets for encounter difficulty estimation */
+export function getPartySnapshot(campaign: string): PartySnapshot {
+  const levels = (getDb()
+    .prepare('SELECT level FROM pc WHERE campaign = ?')
+    .all(campaign) as { level: number }[]).map((r) => r.level)
+  return computePartySnapshot(levels)
 }

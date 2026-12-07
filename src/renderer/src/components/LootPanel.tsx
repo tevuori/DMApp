@@ -14,11 +14,15 @@ export function LootPanel({ campaignId }: { campaignId: string | null }): React.
   const [holder, setHolder] = useState('')
   const [note, setNote] = useState('')
   const [showDone, setShowDone] = useState(false)
+  const [pcs, setPcs] = useState<string[]>([])
 
   const reload = (): void => {
     if (campaignId) window.api.listLoot(campaignId).then(setItems)
   }
   useEffect(reload, [campaignId])
+  useEffect(() => {
+    if (campaignId) window.api.listPcs(campaignId).then((list) => setPcs(list.map((p) => p.name)))
+  }, [campaignId])
 
   if (!campaignId) return <p className="muted">Vyber kampaň.</p>
 
@@ -83,10 +87,17 @@ export function LootPanel({ campaignId }: { campaignId: string | null }): React.
         <input placeholder="Předmět…" value={item} onChange={(e) => setItem(e.target.value)} />
         <input
           placeholder="nese (PC / party)"
+          list="loot-holder-pcs"
           value={holder}
           onChange={(e) => setHolder(e.target.value)}
           className="loot-holder-input"
         />
+        <datalist id="loot-holder-pcs">
+          <option value="party" />
+          {pcs.map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
         <input
           placeholder="pozn. (cena, zdroj…)"
           value={note}
