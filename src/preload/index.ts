@@ -6,6 +6,7 @@ import type {
   CombatCommit,
   CombatEvent,
   CombatState,
+  DbEntity,
   DbNpc,
   Hook,
   LootItem,
@@ -55,6 +56,24 @@ const api = {
   deleteRelation: (id: number) => ipcRenderer.invoke('npc:deleteRelation', id),
   searchLore: (campaign: string, query: string) =>
     ipcRenderer.invoke('lore:search', campaign, query),
+  refreshLoreIndex: (campaign: string) => ipcRenderer.invoke('lore:refresh', campaign),
+  listEntities: (campaign: string) => ipcRenderer.invoke('entity:list', campaign),
+  upsertEntity: (e: Omit<DbEntity, 'id'>) => ipcRenderer.invoke('entity:upsert', e),
+  updateEntity: (
+    id: number,
+    fields: { name?: string; role?: string; status?: string; notes?: string }
+  ) => ipcRenderer.invoke('entity:update', id, fields),
+  deleteEntity: (id: number) => ipcRenderer.invoke('entity:delete', id),
+  listAliases: (entityId: number) => ipcRenderer.invoke('entity:aliases', entityId),
+  addAlias: (entityId: number, alias: string) =>
+    ipcRenderer.invoke('entity:addAlias', entityId, alias),
+  removeAlias: (id: number) => ipcRenderer.invoke('entity:removeAlias', id),
+  entityMentions: (campaign: string, entityId: number) =>
+    ipcRenderer.invoke('entity:mentions', campaign, entityId),
+  npcMentions: (campaign: string, name: string) =>
+    ipcRenderer.invoke('npc:mentions', campaign, name),
+  npcEntityId: (campaign: string, name: string) =>
+    ipcRenderer.invoke('npc:entityId', campaign, name),
   listCanon: (campaign: string): Promise<CanonFact[]> =>
     ipcRenderer.invoke('canon:list', campaign),
   addCanon: (f: Omit<CanonFact, 'id'>) => ipcRenderer.invoke('canon:add', f),

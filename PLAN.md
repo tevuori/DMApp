@@ -70,6 +70,23 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   chronologický log a LLM výstup se parsuje do review checkboxů — canon se
   zapisuje jako proposed (`session-log`) a hooky jako open až po výběru
 
+- ~~M8 inteligentní lore vrstva~~ ✅ persistentní FTS5 index všech md
+  dokumentů kampaně v SQLite (`lore_fts`, unicode61 + remove_diacritics →
+  diakritika-insensitive), inkrementální refresh přes mtime/size v `lore_doc`
+  (líně při každém hledání — reindexují se jen změněné soubory), substring
+  grep jako fallback pro podřetězce uprostřed slov; zobecněné entity
+  (npc/place/faction/artifact) v tabulce `entity` — NPC zůstávají primárně
+  v `npc` tabulce a zrcadlí se do entity (migrace existujících řádků při
+  startu); `entity_alias` s folded unikátností per kampaň, editor aliasů
+  v NPC detailu i entity detailu („Mirek“ = „Kapitán Mirek“ = „kapitán“);
+  automatické backlinky — zmínky entity = FTS dotazy přes jméno + všechny
+  aliasy, mergnuté file:line + heading kontext, klik otevře soubor; 🏷 entity
+  panel seskupený podle typu s CRUD + aliasy + backlinky; zvýraznění známých
+  entit přímo v markdownu — rehype plugin obalí zmínky do `<entitymark>`
+  (dotted underline per typ, tooltip, klik → entity tab), skipuje
+  pre/code/a/ChatMacro; LLM `search_lore` tool používá FTS index → modelu
+  se posílají jen relevantní řádky s kontextem, ne celé dokumenty
+
 ## Poznámky k LLM
 
 - opencode free chat modely vrací HTTP 403 mimo OpenCode klienta — pro appku

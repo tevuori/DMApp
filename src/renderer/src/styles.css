@@ -1002,3 +1002,19 @@ button.danger:hover { background: #4d2824; }
   text-align: left;
 }
 .doc-statblock-body hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+
+/* ---------- entity highlight v markdownu ---------- */
+.entity-mark {
+  border-bottom: 1px dotted var(--accent2);
+  cursor: pointer;
+}
+.entity-mark:hover { background: rgba(125, 157, 184, 0.15); }
+.entity-mark.et-npc { border-bottom-color: var(--accent); }
+.entity-mark.et-place { border-bottom-color: #7db88a; }
+.entity-mark.et-faction { border-bottom-color: #b87d7d; }
+.entity-mark.et-artifact { border-bottom-color: #a87db8; }
+
+/* ---------- entity panel ---------- */
+.entity-add { display: flex; gap: 6px; margin-bottom: 8px; }
+.entity-add input { flex: 1; min-width: 0; }
+.entity-add select { width: auto; }

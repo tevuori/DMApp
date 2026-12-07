@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Campaign, CampaignFile, DocMeta, LoreHit } from '../../shared/types'
+import type { Campaign, CampaignFile, DocMeta, EntityWithAliases, LoreHit } from '../../shared/types'
 import { parseDocMeta, slugify } from './lib/markdown'
 import { dfileUrl } from './lib/dfile'
 import { Sidebar } from './components/Sidebar'
@@ -27,6 +27,32 @@ export default function App(): React.JSX.Element {
   const [view, setView] = useState<'doc' | 'gallery'>('doc')
   /** heading anchor to scroll to once the next document render finishes */
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null)
+  /** known entities of the active campaign — for markdown highlight */
+  const [entities, setEntities] = useState<EntityWithAliases[]>([])
+  /** entity focus request for the right panel (klik na highlight) */
+  const [focusEntity, setFocusEntity] = useState<{ id: number; ts: number } | null>(null)
+
+  const reloadEntities = useCallback(() => {
+    if (!campaignId) {
+      setEntities([])
+      return
+    }
+    window.api.listEntities(campaignId).then(setEntities)
+  }, [campaignId])
+
+  useEffect(reloadEntities, [reloadEntities])
+
+  // NPC z dokumentu se persistují v NpcPanelu asynchronně — reloadni entity
+  // s malým zpožděním, aby se nové hned zvýraznily v markdownu
+  useEffect(() => {
+    if (!meta) return
+    const t = setTimeout(reloadEntities, 600)
+    return () => clearTimeout(t)
+  }, [meta, reloadEntities])
+
+  const onEntityClick = useCallback((id: number) => {
+    setFocusEntity({ id, ts: Date.now() })
+  }, [])
 
   const refreshSettings = useCallback(() => {
     window.api.getSettings().then((s) => setLlmReady(!!s.llm.apiKeySet))
@@ -246,7 +272,13 @@ export default function App(): React.JSX.Element {
             </div>
           )}
           {view === 'doc' && file?.kind === 'markdown' && !editing && (
-            <MarkdownView content={content} baseDir={baseDir} onRoll={onRoll} />
+            <MarkdownView
+              content={content}
+              baseDir={baseDir}
+              onRoll={onRoll}
+              entities={entities}
+              onEntityClick={onEntityClick}
+            />
           )}
           {view === 'doc' && file?.kind === 'markdown' && editing && (
             <textarea
@@ -284,6 +316,8 @@ export default function App(): React.JSX.Element {
         llmReady={llmReady}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenFile={openFile}
+        focusEntity={focusEntity}
+        onEntitiesChanged={reloadEntities}
       />
       {settingsOpen && (
         <SettingsModal onClose={() => setSettingsOpen(false)} onSaved={refreshSettings} />

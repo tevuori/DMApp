@@ -6,10 +6,21 @@ import { SessionPanel } from './SessionPanel'
 import { ChatPanel } from './ChatPanel'
 import { AssetPanel } from './AssetPanel'
 import { NpcPanel } from './NpcPanel'
+import { EntityPanel } from './EntityPanel'
 import { LootPanel } from './LootPanel'
 import { CombatPanel } from './CombatPanel'
 
-type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'canon' | 'loot' | 'assets' | 'chat'
+type Tab =
+  | 'session'
+  | 'combat'
+  | 'dice'
+  | 'monster'
+  | 'npc'
+  | 'entity'
+  | 'canon'
+  | 'loot'
+  | 'assets'
+  | 'chat'
 
 interface Props {
   campaignId: string | null
@@ -23,10 +34,20 @@ interface Props {
   llmReady: boolean
   onOpenSettings: () => void
   onOpenFile: (campId: string, rel: string) => void
+  /** entity to focus in the entity tab (klik na highlight), s timestamp pro re-focus */
+  focusEntity?: { id: number; ts: number } | null
+  /** entities changed in the panel → App reloads highlight data */
+  onEntitiesChanged?: () => void
 }
 
 export function RightPanel(props: Props): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('session')
+
+  // klik na zvýrazněnou entitu v dokumentu → přepni na entity tab
+  useEffect(() => {
+    if (props.focusEntity) setTab('entity')
+  }, [props.focusEntity])
+
   return (
     <aside className="right-panel">
       <div className="tab-bar">
@@ -37,6 +58,7 @@ export function RightPanel(props: Props): React.JSX.Element {
             ['dice', '🎲'],
             ['monster', '👹'],
             ['npc', '👤'],
+            ['entity', '🏷'],
             ['canon', '📜'],
             ['loot', '🎒'],
             ['assets', '🖼'],
@@ -84,6 +106,14 @@ export function RightPanel(props: Props): React.JSX.Element {
             campaignId={props.campaignId}
             docMeta={props.docMeta}
             onOpenFile={props.onOpenFile}
+          />
+        )}
+        {tab === 'entity' && (
+          <EntityPanel
+            campaignId={props.campaignId}
+            onOpenFile={props.onOpenFile}
+            focusEntityId={props.focusEntity?.id ?? null}
+            onChanged={props.onEntitiesChanged}
           />
         )}
         {tab === 'canon' && <CanonPanel campaignId={props.campaignId} />}

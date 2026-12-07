@@ -7,7 +7,10 @@ import type {
   CombatCommit,
   CombatEvent,
   CombatState,
+  DbEntity,
   DbNpc,
+  EntityAlias,
+  EntityWithAliases,
   Hook,
   LootItem,
   NpcRelation,
@@ -15,6 +18,15 @@ import type {
   SessionEventKind,
   SessionRun
 } from '../shared/types'
+
+/** diacritic/case-insensitive fold for Czech text matching */
+export function foldText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .trim()
+}
 
 let db: Database.Database | null = null
 
@@ -156,6 +168,39 @@ export function getDb(): Database.Database {
       ON session_event(session_id, id);
     CREATE INDEX IF NOT EXISTS session_run_active_idx
       ON session_run(ended_at);
+    CREATE TABLE IF NOT EXISTS entity (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'npc' CHECK(type IN ('npc','place','faction','artifact')),
+      name TEXT NOT NULL,
+      role TEXT DEFAULT '',
+      status TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      UNIQUE(campaign, type, name)
+    );
+    CREATE TABLE IF NOT EXISTS entity_alias (
+      id INTEGER PRIMARY KEY,
+      entity_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      alias TEXT NOT NULL,
+      alias_fold TEXT NOT NULL,
+      UNIQUE(campaign, alias_fold)
+    );
+    CREATE TABLE IF NOT EXISTS lore_doc (
+      campaign TEXT NOT NULL,
+      rel TEXT NOT NULL,
+      mtime INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      PRIMARY KEY (campaign, rel)
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS lore_fts USING fts5(
+      text,
+      file UNINDEXED,
+      line_no UNINDEXED,
+      heading UNINDEXED,
+      campaign UNINDEXED,
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
     CREATE VIRTUAL TABLE IF NOT EXISTS canon_fts USING fts5(
       fact, campaign, session, content='canon_fact', content_rowid='id'
     );
@@ -168,7 +213,121 @@ export function getDb(): Database.Database {
       VALUES ('delete', old.id, old.fact, old.campaign, old.session);
     END;
   `)
+  // migrate existing NPC rows into the generalized entity table (one-off,
+  // INSERT OR IGNORE is idempotent) — npc table stays the primary NPC store,
+  // entity rows mirror it for unified alias/mention/highlight matching
+  db.exec(`
+    INSERT OR IGNORE INTO entity (campaign, type, name, role, status, notes)
+      SELECT campaign, 'npc', name, role, status, notes FROM npc;
+  `)
   return db
+}
+
+// ---- entities (NPC / místa / frakce / artefakty) + aliasy ----
+
+export function listEntities(campaign: string): EntityWithAliases[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM entity WHERE campaign = ? ORDER BY type, name COLLATE NOCASE')
+    .all(campaign) as DbEntity[]
+  const aliases = getDb()
+    .prepare('SELECT * FROM entity_alias WHERE campaign = ? ORDER BY alias')
+    .all(campaign) as EntityAlias[]
+  const byEntity = new Map<number, string[]>()
+  for (const a of aliases) {
+    const arr = byEntity.get(a.entity_id) ?? []
+    arr.push(a.alias)
+    byEntity.set(a.entity_id, arr)
+  }
+  return rows.map((e) => ({ ...e, aliases: byEntity.get(e.id) ?? [] }))
+}
+
+export function upsertEntity(e: Omit<DbEntity, 'id'>): void {
+  getDb()
+    .prepare(
+      `INSERT INTO entity (campaign, type, name, role, status, notes)
+       VALUES (@campaign, @type, @name, @role, @status, @notes)
+       ON CONFLICT(campaign, type, name) DO UPDATE SET role = excluded.role`
+    )
+    .run(e)
+}
+
+export function updateEntity(
+  id: number,
+  fields: { name?: string; role?: string; status?: string; notes?: string }
+): void {
+  const entries = Object.entries(fields).filter(([k]) =>
+    ['name', 'role', 'status', 'notes'].includes(k)
+  )
+  const sets = entries.map(([k]) => `${k} = @${k}`).join(', ')
+  if (!sets) return
+  getDb()
+    .prepare(`UPDATE entity SET ${sets} WHERE id = @id`)
+    .run({ id, ...Object.fromEntries(entries) })
+}
+
+export function getEntityById(id: number): DbEntity | null {
+  return (
+    (getDb().prepare('SELECT * FROM entity WHERE id = ?').get(id) as DbEntity | undefined) ?? null
+  )
+}
+
+export function deleteEntity(id: number): void {
+  getDb().prepare('DELETE FROM entity WHERE id = ?').run(id)
+}
+
+export function listAliases(entityId: number): EntityAlias[] {
+  return getDb()
+    .prepare('SELECT * FROM entity_alias WHERE entity_id = ? ORDER BY alias')
+    .all(entityId) as EntityAlias[]
+}
+
+/** returns false when the alias (folded) is already taken in this campaign */
+export function addAlias(entityId: number, alias: string): boolean {
+  const entity = getDb().prepare('SELECT * FROM entity WHERE id = ?').get(entityId) as
+    | DbEntity
+    | undefined
+  if (!entity) return false
+  const clean = alias.trim()
+  const fold = foldText(clean)
+  if (!fold || fold === foldText(entity.name)) return false
+  const clash = getDb()
+    .prepare('SELECT entity_id FROM entity_alias WHERE campaign = ? AND alias_fold = ?')
+    .get(entity.campaign, fold) as { entity_id: number } | undefined
+  if (clash) return false
+  getDb()
+    .prepare(
+      'INSERT INTO entity_alias (entity_id, campaign, alias, alias_fold) VALUES (?, ?, ?, ?)'
+    )
+    .run(entityId, entity.campaign, clean, fold)
+  return true
+}
+
+export function removeAlias(id: number): void {
+  getDb().prepare('DELETE FROM entity_alias WHERE id = ?').run(id)
+}
+
+/** entity row mirroring one NPC (by campaign+name), creating it if missing */
+export function entityForNpc(campaign: string, name: string): DbEntity | null {
+  const row = getDb()
+    .prepare("SELECT * FROM entity WHERE campaign = ? AND type = 'npc' AND name = ?")
+    .get(campaign, name) as DbEntity | undefined
+  return row ?? null
+}
+
+function mirrorNpcToEntity(n: Omit<DbNpc, 'id'>): void {
+  getDb()
+    .prepare(
+      `INSERT INTO entity (campaign, type, name, role, status, notes)
+       VALUES (@campaign, 'npc', @name, @role, @status, @notes)
+       ON CONFLICT(campaign, type, name) DO UPDATE SET role = excluded.role`
+    )
+    .run({
+      campaign: n.campaign,
+      name: n.name,
+      role: n.role,
+      status: n.status,
+      notes: n.notes
+    })
 }
 
 // ---- live session log ----
@@ -321,6 +480,7 @@ export function upsertNpc(n: Omit<DbNpc, 'id'>): void {
        ON CONFLICT(campaign, name) DO UPDATE SET role = excluded.role`
     )
     .run(n)
+  mirrorNpcToEntity(n)
 }
 
 export function listCanon(campaign: string): CanonFact[] {
@@ -353,7 +513,13 @@ export function searchCanon(campaign: string, query: string): CanonFact[] {
 }
 
 export function deleteNpc(id: number): void {
+  const before = getDb().prepare('SELECT * FROM npc WHERE id = ?').get(id) as DbNpc | undefined
   getDb().prepare('DELETE FROM npc WHERE id = ?').run(id)
+  if (before) {
+    getDb()
+      .prepare("DELETE FROM entity WHERE campaign = ? AND type = 'npc' AND name = ?")
+      .run(before.campaign, before.name)
+  }
 }
 
 export function updateNpc(
@@ -367,6 +533,22 @@ export function updateNpc(
   getDb()
     .prepare(`UPDATE npc SET ${sets} WHERE id = @id`)
     .run({ id, ...Object.fromEntries(entries) })
+  if (before) {
+    getDb()
+      .prepare(
+        `INSERT INTO entity (campaign, type, name, role, status, notes)
+         VALUES (@campaign, 'npc', @name, @role, @status, @notes)
+         ON CONFLICT(campaign, type, name) DO UPDATE SET
+           role = excluded.role, status = excluded.status, notes = excluded.notes`
+      )
+      .run({
+        campaign: before.campaign,
+        name: before.name,
+        role: fields.role ?? before.role,
+        status: fields.status ?? before.status,
+        notes: fields.notes ?? before.notes
+      })
+  }
   if (before && fields.status !== undefined && fields.status !== before.status) {
     const from = NPC_STATUS_CS[before.status] ?? before.status
     const to = NPC_STATUS_CS[fields.status] ?? fields.status

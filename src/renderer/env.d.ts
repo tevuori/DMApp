@@ -10,7 +10,10 @@ import type {
   CombatCommit,
   CombatEvent,
   CombatState,
+  DbEntity,
   DbNpc,
+  EntityAlias,
+  EntityWithAliases,
   Hook,
   LootItem,
   LoreHit,
@@ -61,6 +64,20 @@ export interface DmApi {
   addRelation(npcA: number, npcB: number, relation: string, note: string): Promise<number | false>
   deleteRelation(id: number): Promise<boolean>
   searchLore(campaign: string, query: string): Promise<LoreHit[]>
+  refreshLoreIndex(campaign: string): Promise<number>
+  listEntities(campaign: string): Promise<EntityWithAliases[]>
+  upsertEntity(e: Omit<DbEntity, 'id'>): Promise<boolean>
+  updateEntity(
+    id: number,
+    fields: { name?: string; role?: string; status?: string; notes?: string }
+  ): Promise<boolean>
+  deleteEntity(id: number): Promise<boolean>
+  listAliases(entityId: number): Promise<EntityAlias[]>
+  addAlias(entityId: number, alias: string): Promise<boolean>
+  removeAlias(id: number): Promise<boolean>
+  entityMentions(campaign: string, entityId: number): Promise<LoreHit[]>
+  npcMentions(campaign: string, name: string): Promise<LoreHit[]>
+  npcEntityId(campaign: string, name: string): Promise<number | null>
   listCanon(campaign: string): Promise<CanonFact[]>
   addCanon(f: Omit<CanonFact, 'id'>): Promise<number>
   setCanonStatus(id: number, status: 'confirmed' | 'proposed'): Promise<boolean>

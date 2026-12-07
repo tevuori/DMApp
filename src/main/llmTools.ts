@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'fs'
-import { resolveInWorkspace, searchLore } from './campaigns'
+import { resolveInWorkspace } from './campaigns'
+import { searchLoreFts } from './loreIndex'
 import { insertAfterHeading } from './sections'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { addCanon, addHook, addLoot, getMonster, recordRoll, saveMonster } from './db'
@@ -108,7 +109,7 @@ export const TOOLS = [
     function: {
       name: 'search_lore',
       description:
-        'Prohledá všechny markdown dokumenty kampaně (diakritika-insensitive) — lore, NPC zmínky, dřívější fakta. Vrací řádky s kontextem.',
+        'Full-text vyhledávání přes FTS index všech markdown dokumentů kampaně (diakritika-insensitive) — lore, NPC zmínky, dřívější fakta. Vrací relevantní řádky s kontextem (file:line + heading), ne celé dokumenty.',
       parameters: {
         type: 'object',
         properties: { query: { type: 'string' } },
@@ -240,7 +241,8 @@ export async function execTool(
 
     case 'search_lore': {
       if (!ctx.campaignId) return 'Není vybraná kampaň.'
-      const hits = searchLore(ctx.campaignId, str('query'))
+      // FTS index → jen relevantní řádky místo celých dokumentů
+      const hits = searchLoreFts(ctx.campaignId, str('query'))
       actions.push(`🔍 lore "${str('query')}" → ${hits.length} zmínek`)
       if (!hits.length) return 'Nic nenalezeno.'
       return hits
