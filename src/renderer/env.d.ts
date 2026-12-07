@@ -15,7 +15,10 @@ import type {
   LootItem,
   LoreHit,
   MonsterStatblock,
-  NpcRelation
+  NpcRelation,
+  SessionEvent,
+  ManualSessionEventKind,
+  SessionRun
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -91,6 +94,21 @@ export interface DmApi {
     detail: string
     label: string
   }): Promise<boolean>
+  startSession(
+    campaign: string,
+    fileRel: string,
+    title: string
+  ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  getActiveSession(): Promise<SessionRun | null>
+  endSession(id: number): Promise<boolean>
+  listRecentSessions(campaign: string, fileRel?: string, limit?: number): Promise<SessionRun[]>
+  listSessionEvents(sessionId: number): Promise<SessionEvent[]>
+  addSessionEvent(
+    sessionId: number,
+    kind: ManualSessionEventKind,
+    text: string,
+    data?: unknown
+  ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
 }
 
 declare global {

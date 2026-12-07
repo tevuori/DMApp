@@ -14,7 +14,6 @@ import {
   deleteLoot,
   deleteNpc,
   deleteRelation,
-  getDb,
   getMonster,
   listCanon,
   listHooks,
@@ -26,10 +25,17 @@ import {
   deleteCombat,
   getActiveCombat,
   getCombatEvents,
+  listRecentSessions,
+  listSessionEvents,
+  recordRoll,
   saveMonster,
   setCanonStatus,
   setHookStatus,
   setLootStatus,
+  startSession,
+  endSession,
+  getActiveSession,
+  addSessionEvent,
   updateNpc,
   upsertNpc
 } from './db'
@@ -41,7 +47,8 @@ import type {
   CanonFact,
   CombatCommit,
   DbNpc,
-  LootItem
+  LootItem,
+  ManualSessionEventKind
 } from '../shared/types'
 
 const watchers = new Map<string, FSWatcher>()
@@ -257,10 +264,45 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     deleteCombat(combatId)
     return true
   })
-  ipcMain.handle('rolls:log', (_e, entry: { expression: string; total: number; detail: string; label: string }) => {
-    getDb()
-      .prepare('INSERT INTO roll_log (expression, total, detail, label) VALUES (?, ?, ?, ?)')
-      .run(entry.expression, entry.total, entry.detail, entry.label)
+  ipcMain.handle(
+    'rolls:log',
+    (_e, entry: { expression: string; total: number; detail: string; label: string }) => {
+      recordRoll(entry)
+      return true
+    }
+  )
+
+  // --- live session log ---
+  ipcMain.handle(
+    'session:start',
+    (_e, campaign: string, fileRel: string, title: string) => {
+      try {
+        return { ok: true, id: startSession(campaign, fileRel, title) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+  ipcMain.handle('session:active', () => getActiveSession())
+  ipcMain.handle('session:end', (_e, id: number) => {
+    endSession(id)
     return true
   })
+  ipcMain.handle('session:listRecent', (_e, campaign: string, fileRel?: string, limit?: number) =>
+    listRecentSessions(campaign, fileRel, limit)
+  )
+  ipcMain.handle('session:events', (_e, sessionId: number) => listSessionEvents(sessionId))
+  ipcMain.handle(
+    'session:addEvent',
+    (_e, sessionId: number, kind: ManualSessionEventKind, text: string, data?: unknown) => {
+      if (kind !== 'note' && kind !== 'monster_kill') {
+        return { ok: false, error: 'Tento typ události vzniká automaticky v main procesu.' }
+      }
+      try {
+        return { ok: true, id: addSessionEvent(sessionId, kind, text, data) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
 }

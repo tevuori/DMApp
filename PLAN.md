@@ -63,6 +63,12 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   insert_under_heading, add_monster (AIDEDD + makra → doc),
   add_canon_fact, add_hook, search_lore, roll_dice — tool loop v main,
   action badgy v chatu, fallback na plain chat
+- ~~live session log~~ ✅ `session_run`/`session_event` SQLite timeline:
+  poznámky `/`→Enter + quick chips, one-click ☠ monster kill, automatické
+  hody kostek (UI i LLM tool), loot add/status a NPC status změny; timer
+  Start zakládá session, Konec session otevře debrief; recap prompt používá
+  chronologický log a LLM výstup se parsuje do review checkboxů — canon se
+  zapisuje jako proposed (`session-log`) a hooky jako open až po výběru
 
 ## Poznámky k LLM
 
