@@ -79,9 +79,54 @@ export interface LlmSettings {
   model: string
 }
 
+export interface AiSafetySettings {
+  /** true = apply document writes without a confirmation dialog */
+  autoApprove: boolean
+  /** true = document-writing tools only report what they would change */
+  dryRun: boolean
+  /** number of compact snapshots retained per file */
+  snapshotKeep: number
+}
+
 export interface AppSettings {
   workspaceRoot: string
   llm: LlmSettings
+  aiSafety: AiSafetySettings
+}
+
+export type AiWriteOpStatus = 'applied' | 'dry-run' | 'rejected' | 'rolled-back'
+
+/** metadata of one AI document write operation; snapshots stay in the main process DB */
+export interface AiWriteOperation {
+  id: number
+  tool: string
+  fileRel: string
+  argsJson: string
+  summary: string
+  diff: string
+  dryRun: boolean
+  status: AiWriteOpStatus
+  rollbackOf: number | null
+  /** metadata remains in history, but rotated snapshot payloads are no longer restorable */
+  snapshotsExpired: boolean
+  ts: string
+}
+
+export interface AiApprovalRequest {
+  id: string
+  tool: string
+  fileRel: string
+  summary: string
+  diff: string
+  argsJson: string
+}
+
+/** dry-run preview surfaced directly in chat, not only inside the hidden tool protocol */
+export interface AiWritePreview {
+  tool: string
+  fileRel: string
+  summary: string
+  diff: string
 }
 
 export interface DbNpc {

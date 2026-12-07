@@ -63,6 +63,15 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   insert_under_heading, add_monster (AIDEDD + makra → doc),
   add_canon_fact, add_hook, search_lore, roll_dice — tool loop v main,
   action badgy v chatu, fallback na plain chat
+- ~~Undo a bezpečnost AI zápisů~~ ✅ chráněný write path pro AI document
+  tools: gzip snapshoty před/po v SQLite (rotace payloadů posledních N na
+  soubor, metadata historie zůstávají), diff confirm modal před zápisem
+  (výchozí; v Nastavení jde zapnout auto-approve), dry-run toggle v chatu i
+  Nastavení s diff náhledem přímo ve zprávě a 🧪 badgem, persistentní
+  historie AI operací s diffem + per-entry rollbackem, one-click ↩ v chatu.
+  Rollback sám snapshotuje aktuální stav před restore — znovu použití
+  rollbacku na undo záznam funguje jako redo; změnu dokumentu během otevřeného
+  confirm dialogu write path detekuje a bezpečně zabortuje
 - ~~live session log~~ ✅ `session_run`/`session_event` SQLite timeline:
   poznámky `/`→Enter + quick chips, one-click ☠ monster kill, automatické
   hody kostek (UI i LLM tool), loot add/status a NPC status změny; timer

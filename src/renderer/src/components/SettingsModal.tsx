@@ -11,6 +11,9 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [model, setModel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [keySet, setKeySet] = useState(false)
+  const [autoApprove, setAutoApprove] = useState(false)
+  const [dryRun, setDryRun] = useState(false)
+  const [snapshotKeep, setSnapshotKeep] = useState(20)
   const [status, setStatus] = useState('')
 
   useEffect(() => {
@@ -19,6 +22,9 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setBaseUrl(s.llm.baseUrl)
       setModel(s.llm.model)
       setKeySet(!!s.llm.apiKeySet)
+      setAutoApprove(s.aiSafety.autoApprove)
+      setDryRun(s.aiSafety.dryRun)
+      setSnapshotKeep(s.aiSafety.snapshotKeep)
     })
   }, [])
 
@@ -26,6 +32,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
     await window.api.saveSettings({
       workspaceRoot,
       llm: { baseUrl, model, apiKey: '' },
+      aiSafety: { autoApprove, dryRun, snapshotKeep },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
     setStatus('Uloženo.')
@@ -73,6 +80,31 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="sk-…"
+            />
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Bezpečnost AI zápisů</legend>
+          <label className="check-field">
+            <input
+              type="checkbox"
+              checked={autoApprove}
+              onChange={(e) => setAutoApprove(e.target.checked)}
+            />
+            automaticky schvalovat úpravy dokumentů bez diff potvrzení
+          </label>
+          <label className="check-field">
+            <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
+            dry-run režim — AI jen ukáže, co by změnila
+          </label>
+          <label className="field">
+            <span>Počet snapshotů na soubor</span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={snapshotKeep}
+              onChange={(e) => setSnapshotKeep(Number(e.target.value) || 20)}
             />
           </label>
         </fieldset>

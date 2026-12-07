@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'fs'
+import { readFileSync } from 'fs'
 import { resolveInWorkspace } from './campaigns'
 import { searchLoreFts } from './loreIndex'
 import { insertAfterHeading } from './sections'
@@ -16,10 +16,16 @@ import {
   removePcCondition,
   saveMonster
 } from './db'
+import { guardedDocumentWrite, type AiApprovalFn, type GuardedWriteResult } from './aiSafety'
+import type { AiWritePreview } from '../shared/types'
 
 export interface AgentCtx {
   campaignId?: string | null
   fileRel?: string | null
+  /** renderer approval callback injected by the main process (not IPC-serializable) */
+  approveWrite?: AiApprovalFn
+  /** dry-run previews collected for direct display in chat */
+  writePreviews?: AiWritePreview[]
 }
 
 /** OpenAI tool schemas offered to the model */
@@ -197,16 +203,44 @@ export const TOOLS = [
 
 type ToolArgs = Record<string, string | number | boolean | undefined>
 
-function writeDoc(fileRel: string, next: string): void {
-  const abs = resolveInWorkspace(fileRel)
-  if (!abs) throw new Error('soubor mimo workspace')
-  writeFileSync(abs, next, 'utf-8')
-}
-
 function readDoc(fileRel: string): string {
   const abs = resolveInWorkspace(fileRel)
   if (!abs) throw new Error('soubor mimo workspace')
   return readFileSync(abs, 'utf-8')
+}
+
+function recordPreview(
+  ctx: AgentCtx,
+  result: GuardedWriteResult,
+  tool: string,
+  fileRel: string,
+  summary: string
+): void {
+  if (result.state === 'dry-run') {
+    ctx.writePreviews?.push({ tool, fileRel, summary, diff: result.diff })
+  }
+}
+
+function writeOutcome(
+  result: GuardedWriteResult,
+  actions: string[],
+  appliedAction: string,
+  appliedMessage: string
+): string {
+  if (result.state === 'applied') {
+    actions.push(appliedAction)
+    return appliedMessage
+  }
+  if (result.state === 'dry-run') {
+    actions.push(`🧪 dry-run: ${appliedAction.replace(/^[^\s]+ /, '')} (soubor se nezměnil)`)
+    return `DRY-RUN — změna se neprovedla. Náhled diffu:\n\n${result.diff.slice(0, 5000)}`
+  }
+  if (result.state === 'rejected') {
+    actions.push('🚫 uživatel zamítl AI změnu dokumentu')
+    return 'Uživatel změnu v diff náhledu zamítl — dokument zůstal beze změny.'
+  }
+  actions.push('📝 žádná změna dokumentu')
+  return 'Obsah by byl stejný — dokument se nezměnil.'
 }
 
 /** Execute one tool call. `actions` collects human-readable log lines. */
@@ -222,9 +256,21 @@ export async function execTool(
       if (!ctx.fileRel) return 'Žádný dokument není otevřen — vložení se nepovedlo.'
       const md = str('markdown')
       if (!md) return 'Prázdný obsah.'
-      writeDoc(ctx.fileRel, readDoc(ctx.fileRel).replace(/\s*$/, '') + `\n\n${md}\n`)
-      actions.push(`📝 vloženo ${md.length} znaků na konec dokumentu`)
-      return `Vloženo ${md.length} znaků na konec ${ctx.fileRel}.`
+      const result = await guardedDocumentWrite({
+        fileRel: ctx.fileRel,
+        tool: name,
+        args,
+        summary: `připnutí ${md.length} znaků na konec dokumentu`,
+        mutate: (cur) => cur.replace(/\s*$/, '') + `\n\n${md}\n`,
+        approve: ctx.approveWrite
+      })
+      recordPreview(ctx, result, name, ctx.fileRel, `připnutí ${md.length} znaků na konec dokumentu`)
+      return writeOutcome(
+        result,
+        actions,
+        `📝 vloženo ${md.length} znaků na konec dokumentu`,
+        `Vloženo ${md.length} znaků na konec ${ctx.fileRel}.`
+      )
     }
 
     case 'insert_under_heading': {
@@ -236,9 +282,21 @@ export async function execTool(
       const found = cur
         .split('\n')
         .some((l) => /^#{1,3}\s/.test(l.trim()) && l.trim().replace(/^#+\s*/, '') === heading)
-      writeDoc(ctx.fileRel, insertAfterHeading(cur, heading, md))
-      actions.push(`📝 vloženo pod "${heading}"${found ? '' : ' (nenalezen → konec doc)'}`)
-      return found ? `Vloženo pod "${heading}".` : `Heading "${heading}" nenalezen — připnuto na konec.`
+      const result = await guardedDocumentWrite({
+        fileRel: ctx.fileRel,
+        tool: name,
+        args,
+        summary: `vložení ${md.length} znaků pod heading "${heading}"`,
+        mutate: (current) => insertAfterHeading(current, heading, md),
+        approve: ctx.approveWrite
+      })
+      recordPreview(ctx, result, name, ctx.fileRel, `vložení ${md.length} znaků pod heading "${heading}"`)
+      return writeOutcome(
+        result,
+        actions,
+        `📝 vloženo pod "${heading}"${found ? '' : ' (nenalezen → konec doc)'}`,
+        found ? `Vloženo pod "${heading}".` : `Heading "${heading}" nenalezen — připnuto na konec.`
+      )
     }
 
     case 'add_monster': {
@@ -257,9 +315,21 @@ export async function execTool(
       const custom = str('heading')
       if (custom) md = md.replace(/^## .+$/m, `## ${custom} — AideDD 2014`)
       if (ctx.fileRel) {
-        writeDoc(ctx.fileRel, readDoc(ctx.fileRel).replace(/\s*$/, '') + `\n\n${md}\n`)
-        actions.push(`👹 ${m.name}: statblock vložen do dokumentu`)
-        return `${m.name} (${m.slug}) — statblock s makry vložen na konec ${ctx.fileRel}.`
+        const result = await guardedDocumentWrite({
+          fileRel: ctx.fileRel,
+          tool: name,
+          args,
+          summary: `vložení statblocku ${m.name}`,
+          mutate: (cur) => cur.replace(/\s*$/, '') + `\n\n${md}\n`,
+          approve: ctx.approveWrite
+        })
+        recordPreview(ctx, result, name, ctx.fileRel, `vložení statblocku ${m.name}`)
+        return writeOutcome(
+          result,
+          actions,
+          `👹 ${m.name}: statblock vložen do dokumentu`,
+          `${m.name} (${m.slug}) — statblock s makry vložen na konec ${ctx.fileRel}.`
+        )
       }
       actions.push(`👹 ${m.name}: statblock stažen (žádný otevřený dokument)`)
       return `${m.name} stažen, ale dokument není otevřen — statblock nebyl vložen.\n\n${md.slice(0, 1500)}`
