@@ -8,8 +8,9 @@ import { AssetPanel } from './AssetPanel'
 import { NpcPanel } from './NpcPanel'
 import { LootPanel } from './LootPanel'
 import { CombatPanel } from './CombatPanel'
+import { AudioPanel } from './AudioPanel'
 
-type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'canon' | 'loot' | 'assets' | 'chat'
+export type RightTab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat'
 
 interface Props {
   campaignId: string | null
@@ -23,10 +24,12 @@ interface Props {
   llmReady: boolean
   onOpenSettings: () => void
   onOpenFile: (campId: string, rel: string) => void
+  activeTab: RightTab
+  onTabChange: (tab: RightTab) => void
 }
 
 export function RightPanel(props: Props): React.JSX.Element {
-  const [tab, setTab] = useState<Tab>('session')
+  const tab = props.activeTab
   return (
     <aside className="right-panel">
       <div className="tab-bar">
@@ -40,10 +43,11 @@ export function RightPanel(props: Props): React.JSX.Element {
             ['canon', '📜'],
             ['loot', '🎒'],
             ['assets', '🖼'],
+            ['audio', '🎵'],
             ['chat', '✨']
-          ] as [Tab, string][]
+          ] as [RightTab, string][]
         ).map(([t, icon]) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} title={t}>
+          <button key={t} className={tab === t ? 'active' : ''} onClick={() => props.onTabChange(t)} title={t}>
             {icon}
           </button>
         ))}
@@ -69,7 +73,7 @@ export function RightPanel(props: Props): React.JSX.Element {
           />
         )}
         {tab === 'dice' && (
-          <DicePanel rolls={props.rolls} onRoll={props.onRoll} onClear={props.onClearRolls} />
+          <DicePanel campaignId={props.campaignId} rolls={props.rolls} onRoll={props.onRoll} onClear={props.onClearRolls} />
         )}
         {tab === 'monster' && (
           <MonsterPanel
@@ -95,6 +99,9 @@ export function RightPanel(props: Props): React.JSX.Element {
             onOpenFile={props.onOpenFile}
             onOpenSettings={props.onOpenSettings}
           />
+        )}
+        {tab === 'audio' && (
+          <AudioPanel campaignId={props.campaignId} docContent={props.docContent} />
         )}
         {tab === 'chat' && (
           <ChatPanel

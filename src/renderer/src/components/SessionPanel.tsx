@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DocMeta, DocScene, Hook, SessionRun } from '../../../shared/types'
 import { SessionLog } from './SessionLog'
 import { parseRecapDraft, serializeSessionEvents, type RecapDraft } from '../lib/sessionRecap'
+import { extractSoundtrack } from '../lib/audio'
+import { formatRecapForDiscord, playerRecapMarkdown } from '../lib/recapExport'
 
 interface Props {
   campaignId: string | null
@@ -12,26 +14,9 @@ interface Props {
   onOpenSettings: () => void
 }
 
-interface Soundtrack {
-  scene: string
-  url: string
-}
-
-function extractSoundtrack(md: string): Soundtrack[] {
-  const out: Soundtrack[] = []
-  for (const line of md.split('\n')) {
-    const m = line.match(/https:\/\/open\.spotify\.com\/\S+/)
-    if (!m) continue
-    const cells = line.split('|').map((c) => c.trim()).filter(Boolean)
-    const scene = cells.find((c) => !c.includes('spotify.com') && !c.match(/^:?-+:?$/)) ?? 'Track'
-    out.push({ scene, url: m[0].replace(/[)\]]+$/, '') })
-  }
-  return out
-}
-
 const fmtMin = (sec: number): string => `${Math.round(sec / 60)} min`
 
-/** localStorage: Record<anchor, elapsedSecAtCheck> (migrates from old array) */
+/** section anchor → elapsed seconds when checked (persisted as JSON in SQLite) */
 type CheckState = Record<string, number>
 
 export function SessionPanel({
@@ -76,26 +61,102 @@ export function SessionPanel({
   }
 
   useEffect(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
-      // migrate: old format was an array of anchors
-      setChecked(Array.isArray(raw) ? Object.fromEntries(raw.map((a) => [a, 0])) : raw)
-    } catch {
-      setChecked({})
-    }
-  }, [storageKey])
-
-  useEffect(() => {
     if (campaignId) window.api.listHooks(campaignId).then(setHooks)
   }, [campaignId])
 
   const soundtrack = useMemo(() => extractSoundtrack(docContent), [docContent])
 
-  // ---- timer ----
+  // ---- persistent checklist + timer (SQLite, with one-way localStorage migration) ----
   const [elapsed, setElapsed] = useState(0)
   const [running, setRunning] = useState(false)
   const startedAt = useRef<number>(0)
   const accumulated = useRef<number>(0)
+  const [uiStateLoaded, setUiStateLoaded] = useState(false)
+
+  const saveUiSnapshot = useCallback(
+    async (checklist: CheckState, elapsedMs: number, runningSinceMs: number | null): Promise<void> => {
+      if (!campaignId || !fileRel) return
+      try {
+        await window.api.saveSessionUiState({
+          campaign: campaignId,
+          fileRel,
+          checklistJson: JSON.stringify(checklist),
+          elapsedMs,
+          runningSinceMs
+        })
+      } catch (err) {
+        console.error('session ui state save failed', err)
+      }
+    },
+    [campaignId, fileRel]
+  )
+
+  const parseChecklistJson = useCallback((json: string): CheckState => {
+    try {
+      const raw = JSON.parse(json || '{}') as unknown
+      if (Array.isArray(raw)) return Object.fromEntries(raw.map((a) => [String(a), 0]))
+      if (!raw || typeof raw !== 'object') return {}
+      return Object.fromEntries(
+        Object.entries(raw as Record<string, unknown>)
+          .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
+          .map(([k, v]) => [k, Math.max(0, Math.floor(v as number))])
+      )
+    } catch {
+      return {}
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setUiStateLoaded(false)
+    setChecked({})
+    accumulated.current = 0
+    startedAt.current = 0
+    setElapsed(0)
+    setRunning(false)
+
+    const load = async (): Promise<void> => {
+      if (!campaignId || !fileRel) {
+        if (!cancelled) setUiStateLoaded(true)
+        return
+      }
+      let nextChecked: CheckState = {}
+      let nextElapsed = 0
+      let nextRunningSince: number | null = null
+      try {
+        const stored = await window.api.getSessionUiState(campaignId, fileRel)
+        if (stored) {
+          nextChecked = parseChecklistJson(stored.checklistJson)
+          nextElapsed = stored.elapsedMs
+          nextRunningSince = stored.runningSinceMs
+        } else {
+          // one-way migration from the pre-SQLite checklist storage
+          const legacyRaw = localStorage.getItem(storageKey)
+          if (legacyRaw) {
+            nextChecked = parseChecklistJson(legacyRaw)
+            await saveUiSnapshot(nextChecked, 0, null)
+          }
+        }
+      } catch (err) {
+        console.error('session ui state load failed', err)
+      }
+      if (cancelled) return
+      accumulated.current = nextElapsed
+      if (nextRunningSince !== null) {
+        startedAt.current = nextRunningSince
+        setRunning(true)
+        setElapsed(nextElapsed + Date.now() - nextRunningSince)
+      } else {
+        setElapsed(nextElapsed)
+      }
+      setChecked(nextChecked)
+      setUiStateLoaded(true)
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [campaignId, fileRel, storageKey, parseChecklistJson, saveUiSnapshot])
 
   useEffect(() => {
     if (!running) return
@@ -104,6 +165,27 @@ export function SessionPanel({
     }, 1000)
     return () => clearInterval(t)
   }, [running])
+
+  const persistUiState = useCallback(
+    (nextChecked: CheckState = checked): void => {
+      if (!uiStateLoaded) return
+      // invariant in SQLite: elapsed_ms excludes the active running segment;
+      // otherwise reload would double-count time since running_since_ms
+      void saveUiSnapshot(
+        nextChecked,
+        accumulated.current,
+        running ? startedAt.current : null
+      )
+    },
+    [checked, running, saveUiSnapshot, uiStateLoaded]
+  )
+
+  // running timers survive restart; while the app is open, checkpoint regularly
+  useEffect(() => {
+    if (!running || !uiStateLoaded) return
+    const t = setInterval(() => persistUiState(), 10000)
+    return () => clearInterval(t)
+  }, [running, uiStateLoaded, persistUiState])
 
   const elapsedSec = Math.floor(elapsed / 1000)
 
@@ -150,13 +232,11 @@ export function SessionPanel({
   }, [campaignId, fileRel])
 
   const toggle = (anchor: string): void => {
-    setChecked((prev) => {
-      const next = { ...prev }
-      if (anchor in next) delete next[anchor]
-      else next[anchor] = elapsedSec
-      localStorage.setItem(storageKey, JSON.stringify(next))
-      return next
-    })
+    const next = { ...checked }
+    if (anchor in next) delete next[anchor]
+    else next[anchor] = elapsedSec
+    setChecked(next)
+    persistUiState(next)
   }
 
   const pauseTimer = (): void => {
@@ -165,6 +245,8 @@ export function SessionPanel({
       setElapsed(accumulated.current)
     }
     setRunning(false)
+    startedAt.current = 0
+    if (uiStateLoaded) void saveUiSnapshot(checked, accumulated.current, null)
   }
 
   const toggleTimer = (): void => {
@@ -173,13 +255,17 @@ export function SessionPanel({
     } else {
       void startSessionLog()
       startedAt.current = Date.now()
+      // accumulated.current is already the paused/base elapsed time
       setRunning(true)
+      if (uiStateLoaded) void saveUiSnapshot(checked, accumulated.current, startedAt.current)
     }
   }
   const resetTimer = (): void => {
     accumulated.current = 0
+    startedAt.current = 0
     setElapsed(0)
     setRunning(false)
+    if (uiStateLoaded) void saveUiSnapshot(checked, 0, null)
   }
 
   const endSessionLog = async (): Promise<void> => {
@@ -587,6 +673,24 @@ export function SessionPanel({
                     }}
                   >
                     📋 Kopírovat
+                  </button>
+                  <button
+                    title="Bezspoilerový markdown pro hráče — zkopíruje do schránky"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(playerRecapMarkdown(recapSessionName, dbOut))
+                      setDbNotice('Hráčský recap (markdown, bez spoilerů) zkopírován.')
+                    }}
+                  >
+                    🧑‍🤝‍🧑 Export MD pro hráče
+                  </button>
+                  <button
+                    title="Bezspoilerová verze zformátovaná do jedné Discord zprávy"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(formatRecapForDiscord(recapSessionName, dbOut))
+                      setDbNotice('Discord recap (bez spoilerů, max ~1900 znaků) zkopírován.')
+                    }}
+                  >
+                    💬 Discord formát
                   </button>
                   <button
                     className="ghost"

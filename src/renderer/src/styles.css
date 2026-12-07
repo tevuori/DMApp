@@ -1002,3 +1002,234 @@ button.danger:hover { background: #4d2824; }
   text-align: left;
 }
 .doc-statblock-body hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+
+/* ---------- task 9 quick improvements ---------- */
+
+/* command palette + shortcut help */
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.58);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 9vh;
+}
+.command-palette {
+  width: min(760px, 92vw);
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-dim);
+  border-radius: 12px;
+  box-shadow: 0 18px 70px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+.palette-input {
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 14px 16px;
+  font-size: 1.05em;
+  background: var(--bg-elev);
+}
+.palette-input:focus { box-shadow: none; border-color: var(--accent-dim); }
+.palette-results { overflow-y: auto; padding: 6px; }
+.palette-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  padding: 8px 9px;
+}
+.palette-item.selected { background: rgba(201, 162, 39, 0.14); box-shadow: inset 2px 0 0 var(--accent); }
+.palette-icon { text-align: center; }
+.palette-text { min-width: 0; display: flex; flex-direction: column; }
+.palette-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-subtitle {
+  color: var(--text-dim);
+  font-size: 0.78em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-kind {
+  color: var(--accent2);
+  border: 1px solid rgba(125, 157, 184, 0.3);
+  border-radius: 12px;
+  padding: 1px 7px;
+  font-size: 0.68em;
+}
+.palette-empty, .palette-loading { padding: 12px; margin: 0; }
+.palette-footer {
+  border-top: 1px solid var(--border);
+  padding: 7px 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.shortcuts-help {
+  width: min(620px, 90vw);
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-dim);
+  border-radius: 12px;
+  box-shadow: 0 18px 70px rgba(0, 0, 0, 0.65);
+  padding: 16px;
+}
+.shortcuts-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.shortcuts-head h3 { margin: 0; color: var(--accent); font-family: Georgia, serif; }
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(58, 50, 42, 0.55);
+}
+.shortcut-row kbd {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-family: var(--mono);
+  color: var(--accent);
+  text-align: center;
+}
+
+/* split markdown editor + live preview */
+.single-editor { height: 100%; }
+.split-editor {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
+  gap: 18px;
+  align-items: start;
+  min-height: 75vh;
+}
+.split-editor .editor {
+  height: calc(100vh - 145px);
+  min-height: 620px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.editor-preview {
+  height: calc(100vh - 145px);
+  min-height: 620px;
+  overflow-y: auto;
+  padding: 0 18px 40px 4px;
+  border-left: 1px solid var(--border);
+}
+.editor-preview .markdown-body { max-width: none; margin: 0; }
+@media (max-width: 1250px) {
+  .split-editor { grid-template-columns: 1fr; }
+  .split-editor .editor, .editor-preview { height: auto; min-height: 420px; }
+  .editor-preview { border-left: none; border-top: 1px solid var(--border); }
+}
+
+/* internal PDF fallback viewer */
+.pdf-view { height: calc(100vh - 115px); min-height: 620px; display: flex; flex-direction: column; }
+.pdf-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 560px;
+  height: 100%;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #333;
+}
+.pdf-fallback-note { margin: 7px 0 0; }
+
+/* spoiler toggle */
+.spoiler-badge {
+  margin-left: 8px;
+  color: var(--accent2);
+  border: 1px dotted var(--accent2);
+  border-radius: 10px;
+  padding: 1px 7px;
+  font-size: 0.75em;
+}
+
+/* custom dice macros */
+.macro-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.macro-head .panel-h { margin-bottom: 4px; }
+.macro-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.macro-form input { min-width: 0; font-size: 0.84em; }
+.macro-form-row { display: grid; grid-template-columns: 82px 1fr; gap: 5px; }
+.macro-form-actions { display: flex; gap: 5px; }
+.macro-list { margin-bottom: 10px; }
+.macro-row { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
+.macro-row .macro-btn { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.danger-text { color: #d98f8f; }
+
+/* audio panel */
+.audio-filter { width: 100%; margin-bottom: 8px; font-size: 0.86em; }
+.audio-preset {
+  background: var(--bg-elev);
+  border-radius: 8px;
+  padding: 7px 8px;
+  margin-bottom: 6px;
+}
+.audio-preset-title { font-size: 0.88em; color: #8fc7a0; margin-bottom: 5px; }
+.audio-preset-links { display: flex; flex-wrap: wrap; gap: 4px; }
+.audio-preset-links .chip { text-decoration: none; }
+.audio-player {
+  position: sticky;
+  top: -12px;
+  z-index: 3;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-dim);
+  border-radius: 9px;
+  padding: 7px;
+  margin-bottom: 9px;
+}
+.audio-now {
+  color: var(--accent);
+  font-size: 0.83em;
+  margin-bottom: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audio-player audio { width: 100%; height: 32px; }
+.audio-dir { margin-bottom: 9px; }
+.audio-dir-name {
+  color: var(--accent2);
+  font-size: 0.74em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 7px 0 3px;
+}
+.audio-file {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  padding: 5px 7px;
+  color: var(--text-dim);
+  font-size: 0.85em;
+}
+.audio-file span { flex: none; opacity: 0.65; font-size: 0.82em; }
+.audio-file:hover { background: var(--bg-elev); color: var(--text); }
+.audio-file.active { color: var(--accent); background: rgba(201, 162, 39, 0.1); }
+
+/* more right-panel tabs after adding audio */
+.tab-bar button { font-size: 0.98em; padding-left: 0; padding-right: 0; }

@@ -58,6 +58,29 @@ test('SQLite session log records manual and automatic events only while active',
       .get() as { n: number }
     assert.equal(rollCount.n, 2)
     assert.equal(db.listRecentSessions('c1', 'c1/test.md')[0]?.id, sessionId)
+
+    // persistent checklist/timer state survives as a SQLite row
+    db.saveSessionUiState({
+      campaign: 'c1',
+      fileRel: 'c1/test.md',
+      checklistJson: '{"scena-1":42}',
+      elapsedMs: 61000,
+      runningSinceMs: null
+    })
+    const ui = db.getSessionUiState('c1', 'c1/test.md')
+    assert.equal(ui?.checklistJson, '{"scena-1":42}')
+    assert.equal(ui?.elapsedMs, 61000)
+    assert.equal(ui?.runningSinceMs, null)
+
+    // custom dice macros are campaign-scoped and editable
+    db.addDiceMacro({ campaign: 'c1', name: 'Zásah', expression: '1d20+6', targetName: 'Bandit' })
+    const macro = db.listDiceMacros('c1')[0]
+    assert.equal(macro.expression, '1d20+6')
+    assert.equal(macro.targetName, 'Bandit')
+    db.updateDiceMacro(macro.id, { expression: '1d20+7' })
+    assert.equal(db.listDiceMacros('c1')[0]?.expression, '1d20+7')
+    db.deleteDiceMacro(macro.id)
+    assert.equal(db.listDiceMacros('c1').length, 0)
   } finally {
     rmSync(userData, { recursive: true, force: true })
   }

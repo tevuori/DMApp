@@ -7,6 +7,7 @@ import type {
   CombatEvent,
   CombatState,
   DbNpc,
+  DiceMacro,
   Hook,
   LootItem,
   MonsterStatblock,
@@ -95,7 +96,31 @@ const api = {
     ipcRenderer.invoke('session:listRecent', campaign, fileRel, limit),
   listSessionEvents: (sessionId: number) => ipcRenderer.invoke('session:events', sessionId),
   addSessionEvent: (sessionId: number, kind: ManualSessionEventKind, text: string, data?: unknown) =>
-    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data)
+    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data),
+  getSessionUiState: (campaign: string, fileRel: string) =>
+    ipcRenderer.invoke('session:getUiState', campaign, fileRel),
+  saveSessionUiState: (state: {
+    campaign: string
+    fileRel: string
+    checklistJson: string
+    elapsedMs: number
+    runningSinceMs: number | null
+  }) => ipcRenderer.invoke('session:saveUiState', state),
+  listDiceMacros: (campaign: string): Promise<DiceMacro[]> =>
+    ipcRenderer.invoke('diceMacros:list', campaign),
+  addDiceMacro: (macro: {
+    campaign: string
+    name: string
+    expression: string
+    targetName?: string
+    notes?: string
+  }) => ipcRenderer.invoke('diceMacros:add', macro),
+  updateDiceMacro: (
+    id: number,
+    fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+  ) => ipcRenderer.invoke('diceMacros:update', id, fields),
+  deleteDiceMacro: (id: number) => ipcRenderer.invoke('diceMacros:delete', id),
+  listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign)
 }
 
 export type DmApi = typeof api

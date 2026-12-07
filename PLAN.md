@@ -69,6 +69,21 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   Start zakládá session, Konec session otevře debrief; recap prompt používá
   chronologický log a LLM výstup se parsuje do review checkboxů — canon se
   zapisuje jako proposed (`session-log`) a hooky jako open až po výběru
+- ~~M8 menší rychlá vylepšení~~ ✅ Ctrl+K command palette (fuzzy soubory,
+  scény, NPC, monstra, akce i hody včetně vlastních maker, česky,
+  klávesové ↑↓/Enter); split editor
+  textarea + živý markdown náhled (bez sync scrollu — záměrně jednoduché);
+  checklist/timer v `session_ui_state` SQLite včetně migrace starého
+  localStorage checklistu a přežití restartu; vlastní pojmenovaná dice makra
+  per kampaň s volitelným navázáním na NPC/monstrum/postavu; recap export
+  pro hráče jako bezspoilerový markdown nebo Discord zpráva (PDF export
+  záměrně vynechán — stačí copy/print workflow); interní PDF náhled přes
+  Chromium `<object>`/`iframe` nad `dfile://` (bez pdfjs závislosti — když
+  Chromium plugin PDF nepřevezme, zůstává externí otevření); 🎵 audio panel
+  se seskupenými Spotify presety podle scén + lokální HTML5 přehrávač pro
+  `.mp3/.ogg/.wav/.m4a/.flac/.opus` v kampani; centrální stolní zkratky
+  (Ctrl+Shift+K hod, +N další scéna, +J poznámka, +P read-aloud,
+  +S spoilery) a F1/Ctrl+/ help overlay
 
 ## Poznámky k LLM
 

@@ -1,21 +1,25 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
 import type { FSWatcher } from 'fs'
-import { listCampaigns, resolveInWorkspace, scanGallery, searchLore } from './campaigns'
+import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery, searchLore } from './campaigns'
 import { removeSectionFromText } from './sections'
 import { getSettings, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
 import type { AgentCtx } from './llmTools'
 import {
   addCanon,
+  addDiceMacro,
   addHook,
   addLoot,
   addRelation,
+  deleteDiceMacro,
   deleteLoot,
   deleteNpc,
   deleteRelation,
   getMonster,
+  getSessionUiState,
   listCanon,
+  listDiceMacros,
   listHooks,
   listLoot,
   listMonsters,
@@ -29,6 +33,7 @@ import {
   listSessionEvents,
   recordRoll,
   saveMonster,
+  saveSessionUiState,
   setCanonStatus,
   setHookStatus,
   setLootStatus,
@@ -36,6 +41,7 @@ import {
   endSession,
   getActiveSession,
   addSessionEvent,
+  updateDiceMacro,
   updateNpc,
   upsertNpc
 } from './db'
@@ -305,4 +311,66 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       }
     }
   )
+
+  // --- persistent checklist/timer state ---
+  ipcMain.handle('session:getUiState', (_e, campaign: string, fileRel: string) =>
+    getSessionUiState(campaign, fileRel)
+  )
+  ipcMain.handle(
+    'session:saveUiState',
+    (
+      _e,
+      state: {
+        campaign: string
+        fileRel: string
+        checklistJson: string
+        elapsedMs: number
+        runningSinceMs: number | null
+      }
+    ) => {
+      if (!state.campaign || !state.fileRel) return false
+      saveSessionUiState(state)
+      return true
+    }
+  )
+
+  // --- custom dice macros ---
+  ipcMain.handle('diceMacros:list', (_e, campaign: string) => listDiceMacros(campaign))
+  ipcMain.handle(
+    'diceMacros:add',
+    (
+      _e,
+      macro: { campaign: string; name: string; expression: string; targetName?: string; notes?: string }
+    ) => {
+      if (!macro.campaign || !macro.name.trim() || !macro.expression.trim()) return false
+      try {
+        addDiceMacro(macro)
+        return true
+      } catch {
+        return false
+      }
+    }
+  )
+  ipcMain.handle(
+    'diceMacros:update',
+    (
+      _e,
+      id: number,
+      fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+    ) => {
+      try {
+        updateDiceMacro(id, fields)
+        return true
+      } catch {
+        return false
+      }
+    }
+  )
+  ipcMain.handle('diceMacros:delete', (_e, id: number) => {
+    deleteDiceMacro(id)
+    return true
+  })
+
+  // --- local audio scan ---
+  ipcMain.handle('audio:list', (_e, campaign: string) => scanAudio(campaign))
 }
