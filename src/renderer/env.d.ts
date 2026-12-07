@@ -3,6 +3,7 @@
 import type {
   AppSettings,
   AssetScan,
+  AudioFile,
   Campaign,
   GalleryScan,
   CanonEvent,
@@ -16,6 +17,7 @@ import type {
   DbNpc,
   EntityAlias,
   EntityWithAliases,
+  DiceMacro,
   Hook,
   LootItem,
   LoreHit,
@@ -26,6 +28,7 @@ import type {
   SessionEvent,
   ManualSessionEventKind,
   SessionRun,
+  SessionUiState,
   PcItem,
   PlayerCharacter,
   AiApprovalRequest,
@@ -165,6 +168,28 @@ export interface DmApi {
   ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
   deletePcItem(id: number): Promise<boolean>
   setPcItemAttuned(id: number, attuned: boolean): Promise<boolean>
+  getSessionUiState(campaign: string, fileRel: string): Promise<SessionUiState | null>
+  saveSessionUiState(state: {
+    campaign: string
+    fileRel: string
+    checklistJson: string
+    elapsedMs: number
+    runningSinceMs: number | null
+  }): Promise<boolean>
+  listDiceMacros(campaign: string): Promise<DiceMacro[]>
+  addDiceMacro(macro: {
+    campaign: string
+    name: string
+    expression: string
+    targetName?: string
+    notes?: string
+  }): Promise<boolean>
+  updateDiceMacro(
+    id: number,
+    fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+  ): Promise<boolean>
+  deleteDiceMacro(id: number): Promise<boolean>
+  listAudio(campaign: string): Promise<AudioFile[]>
 }
 
 declare global {

@@ -331,6 +331,39 @@ export interface SessionRun {
   ended_at: string | null
 }
 
+/** Persistent UI state of a session document (checklist + timer). */
+export interface SessionUiState {
+  campaign: string
+  fileRel: string
+  /** JSON object mapping section anchor → elapsed seconds when checked */
+  checklistJson: string
+  /** accumulated timer milliseconds, excluding an active running segment */
+  elapsedMs: number
+  /** epoch milliseconds when the running segment started; null when paused */
+  runningSinceMs: number | null
+  updatedAt: string
+}
+
+/** User-defined named dice macro, optionally attached to a creature/NPC/PC. */
+export interface DiceMacro {
+  id: number
+  campaign: string
+  name: string
+  expression: string
+  targetName: string
+  notes: string
+  createdAt: string
+}
+
+/** Local audio file found in a campaign subtree. */
+export interface AudioFile {
+  rel: string
+  name: string
+  abs: string
+  dir: string
+  size: number
+}
+
 export interface SessionEvent {
   id: number
   session_id: number

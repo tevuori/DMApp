@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { DocMeta } from '../../../shared/types'
 import { DicePanel, type RollEntry } from './DicePanel'
 import { MonsterPanel } from './MonsterPanel'
@@ -12,8 +12,9 @@ import { CombatPanel } from './CombatPanel'
 import { CanonPanel } from './CanonPanel'
 import { PartyPanel } from './PartyPanel'
 import { EncounterPanel } from './EncounterPanel'
+import { AudioPanel } from './AudioPanel'
 
-type Tab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'chat'
+export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat'
 
 interface Props {
   campaignId: string | null
@@ -27,6 +28,8 @@ interface Props {
   llmReady: boolean
   onOpenSettings: () => void
   onOpenFile: (campId: string, rel: string, anchor?: string) => void
+  activeTab: RightTab
+  onTabChange: (tab: RightTab) => void
   /** entity to focus in the entity tab (klik na highlight), s timestamp pro re-focus */
   focusEntity?: { id: number; ts: number } | null
   /** entities changed in the panel → App reloads highlight data */
@@ -34,13 +37,12 @@ interface Props {
 }
 
 export function RightPanel(props: Props): React.JSX.Element {
-  const [tab, setTab] = useState<Tab>('session')
+  const tab = props.activeTab
 
   // klik na zvýrazněnou entitu v dokumentu → přepni na entity tab
   useEffect(() => {
-    if (props.focusEntity) setTab('entity')
-  }, [props.focusEntity])
-
+    if (props.focusEntity) props.onTabChange('entity')
+  }, [props.focusEntity, props])
   return (
     <aside className="right-panel">
       <div className="tab-bar">
@@ -57,10 +59,11 @@ export function RightPanel(props: Props): React.JSX.Element {
             ['canon', '📜'],
             ['loot', '🎒'],
             ['assets', '🖼'],
+            ['audio', '🎵'],
             ['chat', '✨']
-          ] as [Tab, string][]
+          ] as [RightTab, string][]
         ).map(([t, icon]) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} title={t}>
+          <button key={t} className={tab === t ? 'active' : ''} onClick={() => props.onTabChange(t)} title={t}>
             {icon}
           </button>
         ))}
@@ -94,7 +97,7 @@ export function RightPanel(props: Props): React.JSX.Element {
           />
         )}
         {tab === 'dice' && (
-          <DicePanel rolls={props.rolls} onRoll={props.onRoll} onClear={props.onClearRolls} />
+          <DicePanel campaignId={props.campaignId} rolls={props.rolls} onRoll={props.onRoll} onClear={props.onClearRolls} />
         )}
         {tab === 'monster' && (
           <MonsterPanel
@@ -135,6 +138,9 @@ export function RightPanel(props: Props): React.JSX.Element {
             onOpenFile={props.onOpenFile}
             onOpenSettings={props.onOpenSettings}
           />
+        )}
+        {tab === 'audio' && (
+          <AudioPanel campaignId={props.campaignId} docContent={props.docContent} />
         )}
         {tab === 'chat' && (
           <ChatPanel

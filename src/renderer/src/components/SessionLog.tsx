@@ -67,6 +67,14 @@ export function SessionLog({
   }, [load, activeSession, isCurrent])
 
   useEffect(() => {
+    const focus = (): void => {
+      if (isCurrent) inputRef.current?.focus()
+    }
+    window.addEventListener('dmapp:focus-note', focus)
+    return () => window.removeEventListener('dmapp:focus-note', focus)
+  }, [isCurrent])
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== '/') return
       const target = e.target as HTMLElement | null

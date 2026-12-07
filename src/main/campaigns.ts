@@ -1,6 +1,6 @@
 import { readdirSync, statSync, existsSync, readFileSync } from 'fs'
 import { join, relative, extname, basename } from 'path'
-import type { Campaign, CampaignFile, GalleryImage, GalleryScan, LoreHit } from '../shared/types'
+import type { AudioFile, Campaign, CampaignFile, GalleryImage, GalleryScan, LoreHit } from '../shared/types'
 import { getSettings } from './settings'
 
 const MD = new Set(['.md', '.markdown', '.txt'])
@@ -198,6 +198,51 @@ export function scanGallery(campaign: string): GalleryScan {
     }
   }
   return { campaign, images: [...byRel.values()] }
+}
+
+const AUDIO_EXT = new Set(['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus'])
+
+/** Scan local playable audio in a campaign. Kept separate from the document
+ * tree so ambient folders don't clutter the markdown sidebar. */
+export function scanAudio(campaign: string): AudioFile[] {
+  const root = getSettings().workspaceRoot
+  const start = campaign === '.' ? root : join(root, campaign)
+  if (!existsSync(start)) return []
+  const out: AudioFile[] = []
+  const walk = (absDir: string, relDir: string, depth: number): void => {
+    let entries
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue
+      const abs = join(absDir, e.name)
+      const rel = relDir ? join(relDir, e.name) : e.name
+      if (e.isDirectory()) {
+        if (depth > 0 && !IGNORED_DIRS.has(e.name) && !IGNORED_DIR_PREFIXES.some((p) => e.name.startsWith(p))) {
+          walk(abs, rel, depth - 1)
+        }
+        continue
+      }
+      if (!AUDIO_EXT.has(extname(e.name).toLowerCase())) continue
+      try {
+        const fullRel = campaign === '.' ? rel : join(campaign, rel)
+        out.push({
+          rel: fullRel,
+          name: basename(e.name),
+          abs,
+          dir: relDir,
+          size: statSync(abs).size
+        })
+      } catch {
+        /* skip disappearing files */
+      }
+    }
+  }
+  walk(start, '', campaign === '.' ? 1 : 4)
+  return out.sort((a, b) => a.rel.localeCompare(b.rel, 'cs'))
 }
 
 export function resolveInWorkspace(relPath: string): string | null {

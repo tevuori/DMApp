@@ -12,6 +12,7 @@ import type {
   DbNpc,
   EntityAlias,
   EntityWithAliases,
+  DiceMacro,
   Hook,
   LootItem,
   NpcRelation,
@@ -21,7 +22,8 @@ import type {
   PartyMember,
   SessionEvent,
   SessionEventKind,
-  SessionRun
+  SessionRun,
+  SessionUiState
 } from '../shared/types'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
 
@@ -253,6 +255,26 @@ export function getDb(): Database.Database {
       campaign UNINDEXED,
       tokenize = 'unicode61 remove_diacritics 2'
     );
+    CREATE TABLE IF NOT EXISTS session_ui_state (
+      campaign TEXT NOT NULL,
+      file_rel TEXT NOT NULL,
+      checklist_json TEXT NOT NULL DEFAULT '{}',
+      elapsed_ms INTEGER NOT NULL DEFAULT 0,
+      running_since_ms INTEGER,
+      updated_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (campaign, file_rel)
+    );
+    CREATE TABLE IF NOT EXISTS dice_macro (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      name TEXT NOT NULL,
+      expression TEXT NOT NULL,
+      target_name TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(campaign, name, target_name)
+    );
+    CREATE INDEX IF NOT EXISTS dice_macro_campaign_idx ON dice_macro(campaign, target_name, name);
     CREATE VIRTUAL TABLE IF NOT EXISTS canon_fts USING fts5(
       fact, campaign, session, content='canon_fact', content_rowid='id'
     );
@@ -555,6 +577,133 @@ function appendActiveSessionEvent(
   } catch (err) {
     console.error('session event insert failed', err)
   }
+}
+
+// ---- persistent checklist/timer state per session document ----
+
+interface SessionUiStateRow {
+  campaign: string
+  file_rel: string
+  checklist_json: string
+  elapsed_ms: number
+  running_since_ms: number | null
+  updated_at: string
+}
+
+function sessionUiStateFromRow(row: SessionUiStateRow): SessionUiState {
+  return {
+    campaign: row.campaign,
+    fileRel: row.file_rel,
+    checklistJson: row.checklist_json,
+    elapsedMs: row.elapsed_ms,
+    runningSinceMs: row.running_since_ms,
+    updatedAt: row.updated_at
+  }
+}
+
+export function getSessionUiState(campaign: string, fileRel: string): SessionUiState | null {
+  const row = getDb()
+    .prepare('SELECT * FROM session_ui_state WHERE campaign = ? AND file_rel = ?')
+    .get(campaign, fileRel) as SessionUiStateRow | undefined
+  return row ? sessionUiStateFromRow(row) : null
+}
+
+export function saveSessionUiState(state: {
+  campaign: string
+  fileRel: string
+  checklistJson: string
+  elapsedMs: number
+  runningSinceMs: number | null
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO session_ui_state
+        (campaign, file_rel, checklist_json, elapsed_ms, running_since_ms, updated_at)
+       VALUES (@campaign, @fileRel, @checklistJson, @elapsedMs, @runningSinceMs, datetime('now'))
+       ON CONFLICT(campaign, file_rel) DO UPDATE SET
+        checklist_json = excluded.checklist_json,
+        elapsed_ms = excluded.elapsed_ms,
+        running_since_ms = excluded.running_since_ms,
+        updated_at = datetime('now')`
+    )
+    .run({
+      campaign: state.campaign,
+      fileRel: state.fileRel,
+      checklistJson: state.checklistJson,
+      elapsedMs: Math.max(0, Math.floor(state.elapsedMs)),
+      runningSinceMs: state.runningSinceMs === null ? null : Math.floor(state.runningSinceMs)
+    })
+}
+
+// ---- custom dice macros ----
+
+interface DiceMacroRow {
+  id: number
+  campaign: string
+  name: string
+  expression: string
+  target_name: string
+  notes: string
+  created_at: string
+}
+
+function diceMacroFromRow(row: DiceMacroRow): DiceMacro {
+  return {
+    id: row.id,
+    campaign: row.campaign,
+    name: row.name,
+    expression: row.expression,
+    targetName: row.target_name,
+    notes: row.notes,
+    createdAt: row.created_at
+  }
+}
+
+export function listDiceMacros(campaign: string): DiceMacro[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM dice_macro WHERE campaign = ? ORDER BY target_name COLLATE NOCASE, name COLLATE NOCASE')
+    .all(campaign) as DiceMacroRow[]
+  return rows.map(diceMacroFromRow)
+}
+
+export function addDiceMacro(m: {
+  campaign: string
+  name: string
+  expression: string
+  targetName?: string
+  notes?: string
+}): number {
+  return getDb()
+    .prepare(
+      `INSERT INTO dice_macro (campaign, name, expression, target_name, notes)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(campaign, name, target_name) DO UPDATE SET
+         expression = excluded.expression,
+         notes = excluded.notes`
+    )
+    .run(m.campaign, m.name.trim(), m.expression.trim(), m.targetName?.trim() ?? '', m.notes?.trim() ?? '')
+    .lastInsertRowid as number
+}
+
+export function updateDiceMacro(
+  id: number,
+  fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+): void {
+  const current = getDb().prepare('SELECT * FROM dice_macro WHERE id = ?').get(id) as DiceMacroRow | undefined
+  if (!current) return
+  getDb()
+    .prepare('UPDATE dice_macro SET name = ?, expression = ?, target_name = ?, notes = ? WHERE id = ?')
+    .run(
+      fields.name?.trim() ?? current.name,
+      fields.expression?.trim() ?? current.expression,
+      fields.targetName?.trim() ?? current.target_name,
+      fields.notes?.trim() ?? current.notes,
+      id
+    )
+}
+
+export function deleteDiceMacro(id: number): void {
+  getDb().prepare('DELETE FROM dice_macro WHERE id = ?').run(id)
 }
 
 export function recordRoll(entry: {
