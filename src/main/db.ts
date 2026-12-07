@@ -3,18 +3,38 @@ import Database from 'better-sqlite3'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import type {
+  CanonEvent,
   CanonFact,
   CombatCommit,
   CombatEvent,
   CombatState,
+  DbEntity,
   DbNpc,
+  EntityAlias,
+  EntityWithAliases,
+  DiceMacro,
   Hook,
   LootItem,
   NpcRelation,
+  PartySnapshot,
+  PcItem,
+  PlayerCharacter,
+  PartyMember,
   SessionEvent,
   SessionEventKind,
-  SessionRun
+  SessionRun,
+  SessionUiState
 } from '../shared/types'
+import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
+
+/** diacritic/case-insensitive fold for Czech text matching */
+export function foldText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .trim()
+}
 
 let db: Database.Database | null = null
 
@@ -101,6 +121,23 @@ export function getDb(): Database.Database {
       response TEXT DEFAULT '',
       ts TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS ai_write_op (
+      id INTEGER PRIMARY KEY,
+      tool TEXT NOT NULL,
+      file_rel TEXT NOT NULL,
+      args_json TEXT DEFAULT '{}',
+      summary TEXT DEFAULT '',
+      before_gz BLOB NOT NULL,
+      after_gz BLOB NOT NULL,
+      diff TEXT DEFAULT '',
+      dry_run INTEGER DEFAULT 0,
+      status TEXT NOT NULL CHECK(status IN ('applied','dry-run','rejected','rolled-back')),
+      rollback_of INTEGER,
+      snapshots_expired INTEGER DEFAULT 0,
+      ts TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS ai_write_op_file_idx ON ai_write_op(file_rel, id);
+    CREATE INDEX IF NOT EXISTS ai_write_op_status_idx ON ai_write_op(status, id);
     CREATE TABLE IF NOT EXISTS combat (
       id TEXT PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -146,7 +183,10 @@ export function getDb(): Database.Database {
         'monster_kill',
         'loot_add',
         'loot_status',
-        'npc_status'
+        'npc_status',
+        'pc_damage',
+        'pc_heal',
+        'pc_condition'
       )),
       text TEXT NOT NULL,
       data TEXT DEFAULT '{}',
@@ -156,6 +196,85 @@ export function getDb(): Database.Database {
       ON session_event(session_id, id);
     CREATE INDEX IF NOT EXISTS session_run_active_idx
       ON session_run(ended_at);
+    CREATE TABLE IF NOT EXISTS pc (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      name TEXT NOT NULL,
+      player TEXT DEFAULT '',
+      class_name TEXT DEFAULT '',
+      level INTEGER DEFAULT 1,
+      ac INTEGER DEFAULT 10,
+      max_hp INTEGER DEFAULT 1,
+      hp INTEGER DEFAULT 1,
+      perc_bonus INTEGER DEFAULT 0,
+      ins_bonus INTEGER DEFAULT 0,
+      inv_bonus INTEGER DEFAULT 0,
+      languages TEXT DEFAULT '',
+      conditions TEXT DEFAULT '[]',
+      notes TEXT DEFAULT '',
+      UNIQUE(campaign, name)
+    );
+    CREATE TABLE IF NOT EXISTS pc_item (
+      id INTEGER PRIMARY KEY,
+      pc_id INTEGER NOT NULL REFERENCES pc(id) ON DELETE CASCADE,
+      item TEXT NOT NULL,
+      attuned INTEGER DEFAULT 0,
+      note TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS pc_item_pc_idx ON pc_item(pc_id);
+    CREATE TABLE IF NOT EXISTS entity (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'npc' CHECK(type IN ('npc','place','faction','artifact')),
+      name TEXT NOT NULL,
+      role TEXT DEFAULT '',
+      status TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      UNIQUE(campaign, type, name)
+    );
+    CREATE TABLE IF NOT EXISTS entity_alias (
+      id INTEGER PRIMARY KEY,
+      entity_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      alias TEXT NOT NULL,
+      alias_fold TEXT NOT NULL,
+      UNIQUE(campaign, alias_fold)
+    );
+    CREATE TABLE IF NOT EXISTS lore_doc (
+      campaign TEXT NOT NULL,
+      rel TEXT NOT NULL,
+      mtime INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      PRIMARY KEY (campaign, rel)
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS lore_fts USING fts5(
+      text,
+      file UNINDEXED,
+      line_no UNINDEXED,
+      heading UNINDEXED,
+      campaign UNINDEXED,
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TABLE IF NOT EXISTS session_ui_state (
+      campaign TEXT NOT NULL,
+      file_rel TEXT NOT NULL,
+      checklist_json TEXT NOT NULL DEFAULT '{}',
+      elapsed_ms INTEGER NOT NULL DEFAULT 0,
+      running_since_ms INTEGER,
+      updated_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (campaign, file_rel)
+    );
+    CREATE TABLE IF NOT EXISTS dice_macro (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      name TEXT NOT NULL,
+      expression TEXT NOT NULL,
+      target_name TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(campaign, name, target_name)
+    );
+    CREATE INDEX IF NOT EXISTS dice_macro_campaign_idx ON dice_macro(campaign, target_name, name);
     CREATE VIRTUAL TABLE IF NOT EXISTS canon_fts USING fts5(
       fact, campaign, session, content='canon_fact', content_rowid='id'
     );
@@ -167,9 +286,176 @@ export function getDb(): Database.Database {
       INSERT INTO canon_fts(canon_fts, rowid, fact, campaign, session)
       VALUES ('delete', old.id, old.fact, old.campaign, old.session);
     END;
+    CREATE TABLE IF NOT EXISTS canon_event (
+      id INTEGER PRIMARY KEY,
+      fact_id INTEGER NOT NULL REFERENCES canon_fact(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN (
+        'proposed','confirmed','reopened','edited','merged-in','merged-away'
+      )),
+      detail TEXT DEFAULT '',
+      session TEXT DEFAULT '',
+      source TEXT DEFAULT '',
+      ts TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS canon_event_fact_idx ON canon_event(fact_id, id);
   `)
+  // incremental migrations — added after the first release
+  const cols = getDbCols(db, 'canon_fact')
+  if (!cols.includes('source_ref')) {
+    db.exec("ALTER TABLE canon_fact ADD COLUMN source_ref TEXT DEFAULT ''")
+  }
+  // FTS external-content table has no update trigger in early DBs — without it
+  // edited fact texts would stay stale in the index
+  const hasUpdateTrigger = (db
+    .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name='canon_au'")
+    .get() as { n: number }).n > 0
+  if (!hasUpdateTrigger) {
+    db.exec(`
+      CREATE TRIGGER canon_au AFTER UPDATE ON canon_fact BEGIN
+        INSERT INTO canon_fts(canon_fts, rowid, fact, campaign, session)
+        VALUES ('delete', old.id, old.fact, old.campaign, old.session);
+        INSERT INTO canon_fts(rowid, fact, campaign, session)
+        VALUES (new.id, new.fact, new.campaign, new.session);
+      END;
+    `)
+  }
+  migrateCanonPc(db)
+  // migrate existing NPC rows into the generalized entity table (one-off,
+  // INSERT OR IGNORE is idempotent) — npc table stays the primary NPC store,
+  // entity rows mirror it for unified alias/mention/highlight matching
+  db.exec(`
+    INSERT OR IGNORE INTO entity (campaign, type, name, role, status, notes)
+      SELECT campaign, 'npc', name, role, status, notes FROM npc;
+  `)
+  // additive migration for databases created while this feature was in development
+  const aiOpColumns = db.prepare('PRAGMA table_info(ai_write_op)').all() as { name: string }[]
+  if (!aiOpColumns.some((c) => c.name === 'snapshots_expired')) {
+    db.exec('ALTER TABLE ai_write_op ADD COLUMN snapshots_expired INTEGER DEFAULT 0')
+  }
   return db
 }
+
+function getDbCols(database: Database.Database, table: string): string[] {
+  return (database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+    (c) => c.name
+  )
+}
+
+/** older DBs lack the canon_fact.pc column — add it in place */
+function migrateCanonPc(database: Database.Database): void {
+  const cols = database.prepare('PRAGMA table_info(canon_fact)').all() as { name: string }[]
+  if (!cols.some((c) => c.name === 'pc')) {
+    database.exec("ALTER TABLE canon_fact ADD COLUMN pc TEXT DEFAULT ''")
+  }
+}
+
+// ---- entities (NPC / místa / frakce / artefakty) + aliasy ----
+
+export function listEntities(campaign: string): EntityWithAliases[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM entity WHERE campaign = ? ORDER BY type, name COLLATE NOCASE')
+    .all(campaign) as DbEntity[]
+  const aliases = getDb()
+    .prepare('SELECT * FROM entity_alias WHERE campaign = ? ORDER BY alias')
+    .all(campaign) as EntityAlias[]
+  const byEntity = new Map<number, string[]>()
+  for (const a of aliases) {
+    const arr = byEntity.get(a.entity_id) ?? []
+    arr.push(a.alias)
+    byEntity.set(a.entity_id, arr)
+  }
+  return rows.map((e) => ({ ...e, aliases: byEntity.get(e.id) ?? [] }))
+}
+
+export function upsertEntity(e: Omit<DbEntity, 'id'>): void {
+  getDb()
+    .prepare(
+      `INSERT INTO entity (campaign, type, name, role, status, notes)
+       VALUES (@campaign, @type, @name, @role, @status, @notes)
+       ON CONFLICT(campaign, type, name) DO UPDATE SET role = excluded.role`
+    )
+    .run(e)
+}
+
+export function updateEntity(
+  id: number,
+  fields: { name?: string; role?: string; status?: string; notes?: string }
+): void {
+  const entries = Object.entries(fields).filter(([k]) =>
+    ['name', 'role', 'status', 'notes'].includes(k)
+  )
+  const sets = entries.map(([k]) => `${k} = @${k}`).join(', ')
+  if (!sets) return
+  getDb()
+    .prepare(`UPDATE entity SET ${sets} WHERE id = @id`)
+    .run({ id, ...Object.fromEntries(entries) })
+}
+
+export function getEntityById(id: number): DbEntity | null {
+  return (
+    (getDb().prepare('SELECT * FROM entity WHERE id = ?').get(id) as DbEntity | undefined) ?? null
+  )
+}
+
+export function deleteEntity(id: number): void {
+  getDb().prepare('DELETE FROM entity WHERE id = ?').run(id)
+}
+
+export function listAliases(entityId: number): EntityAlias[] {
+  return getDb()
+    .prepare('SELECT * FROM entity_alias WHERE entity_id = ? ORDER BY alias')
+    .all(entityId) as EntityAlias[]
+}
+
+/** returns false when the alias (folded) is already taken in this campaign */
+export function addAlias(entityId: number, alias: string): boolean {
+  const entity = getDb().prepare('SELECT * FROM entity WHERE id = ?').get(entityId) as
+    | DbEntity
+    | undefined
+  if (!entity) return false
+  const clean = alias.trim()
+  const fold = foldText(clean)
+  if (!fold || fold === foldText(entity.name)) return false
+  const clash = getDb()
+    .prepare('SELECT entity_id FROM entity_alias WHERE campaign = ? AND alias_fold = ?')
+    .get(entity.campaign, fold) as { entity_id: number } | undefined
+  if (clash) return false
+  getDb()
+    .prepare(
+      'INSERT INTO entity_alias (entity_id, campaign, alias, alias_fold) VALUES (?, ?, ?, ?)'
+    )
+    .run(entityId, entity.campaign, clean, fold)
+  return true
+}
+
+export function removeAlias(id: number): void {
+  getDb().prepare('DELETE FROM entity_alias WHERE id = ?').run(id)
+}
+
+/** entity row mirroring one NPC (by campaign+name), creating it if missing */
+export function entityForNpc(campaign: string, name: string): DbEntity | null {
+  const row = getDb()
+    .prepare("SELECT * FROM entity WHERE campaign = ? AND type = 'npc' AND name = ?")
+    .get(campaign, name) as DbEntity | undefined
+  return row ?? null
+}
+
+function mirrorNpcToEntity(n: Omit<DbNpc, 'id'>): void {
+  getDb()
+    .prepare(
+      `INSERT INTO entity (campaign, type, name, role, status, notes)
+       VALUES (@campaign, 'npc', @name, @role, @status, @notes)
+       ON CONFLICT(campaign, type, name) DO UPDATE SET role = excluded.role`
+    )
+    .run({
+      campaign: n.campaign,
+      name: n.name,
+      role: n.role,
+      status: n.status,
+      notes: n.notes
+    })
+}
+
 
 // ---- live session log ----
 
@@ -179,7 +465,10 @@ const SESSION_EVENT_KINDS = new Set<SessionEventKind>([
   'monster_kill',
   'loot_add',
   'loot_status',
-  'npc_status'
+  'npc_status',
+  'pc_damage',
+  'pc_heal',
+  'pc_condition'
 ])
 
 const LOOT_STATUS_CS: Record<LootItem['status'], string> = {
@@ -290,6 +579,133 @@ function appendActiveSessionEvent(
   }
 }
 
+// ---- persistent checklist/timer state per session document ----
+
+interface SessionUiStateRow {
+  campaign: string
+  file_rel: string
+  checklist_json: string
+  elapsed_ms: number
+  running_since_ms: number | null
+  updated_at: string
+}
+
+function sessionUiStateFromRow(row: SessionUiStateRow): SessionUiState {
+  return {
+    campaign: row.campaign,
+    fileRel: row.file_rel,
+    checklistJson: row.checklist_json,
+    elapsedMs: row.elapsed_ms,
+    runningSinceMs: row.running_since_ms,
+    updatedAt: row.updated_at
+  }
+}
+
+export function getSessionUiState(campaign: string, fileRel: string): SessionUiState | null {
+  const row = getDb()
+    .prepare('SELECT * FROM session_ui_state WHERE campaign = ? AND file_rel = ?')
+    .get(campaign, fileRel) as SessionUiStateRow | undefined
+  return row ? sessionUiStateFromRow(row) : null
+}
+
+export function saveSessionUiState(state: {
+  campaign: string
+  fileRel: string
+  checklistJson: string
+  elapsedMs: number
+  runningSinceMs: number | null
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO session_ui_state
+        (campaign, file_rel, checklist_json, elapsed_ms, running_since_ms, updated_at)
+       VALUES (@campaign, @fileRel, @checklistJson, @elapsedMs, @runningSinceMs, datetime('now'))
+       ON CONFLICT(campaign, file_rel) DO UPDATE SET
+        checklist_json = excluded.checklist_json,
+        elapsed_ms = excluded.elapsed_ms,
+        running_since_ms = excluded.running_since_ms,
+        updated_at = datetime('now')`
+    )
+    .run({
+      campaign: state.campaign,
+      fileRel: state.fileRel,
+      checklistJson: state.checklistJson,
+      elapsedMs: Math.max(0, Math.floor(state.elapsedMs)),
+      runningSinceMs: state.runningSinceMs === null ? null : Math.floor(state.runningSinceMs)
+    })
+}
+
+// ---- custom dice macros ----
+
+interface DiceMacroRow {
+  id: number
+  campaign: string
+  name: string
+  expression: string
+  target_name: string
+  notes: string
+  created_at: string
+}
+
+function diceMacroFromRow(row: DiceMacroRow): DiceMacro {
+  return {
+    id: row.id,
+    campaign: row.campaign,
+    name: row.name,
+    expression: row.expression,
+    targetName: row.target_name,
+    notes: row.notes,
+    createdAt: row.created_at
+  }
+}
+
+export function listDiceMacros(campaign: string): DiceMacro[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM dice_macro WHERE campaign = ? ORDER BY target_name COLLATE NOCASE, name COLLATE NOCASE')
+    .all(campaign) as DiceMacroRow[]
+  return rows.map(diceMacroFromRow)
+}
+
+export function addDiceMacro(m: {
+  campaign: string
+  name: string
+  expression: string
+  targetName?: string
+  notes?: string
+}): number {
+  return getDb()
+    .prepare(
+      `INSERT INTO dice_macro (campaign, name, expression, target_name, notes)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(campaign, name, target_name) DO UPDATE SET
+         expression = excluded.expression,
+         notes = excluded.notes`
+    )
+    .run(m.campaign, m.name.trim(), m.expression.trim(), m.targetName?.trim() ?? '', m.notes?.trim() ?? '')
+    .lastInsertRowid as number
+}
+
+export function updateDiceMacro(
+  id: number,
+  fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+): void {
+  const current = getDb().prepare('SELECT * FROM dice_macro WHERE id = ?').get(id) as DiceMacroRow | undefined
+  if (!current) return
+  getDb()
+    .prepare('UPDATE dice_macro SET name = ?, expression = ?, target_name = ?, notes = ? WHERE id = ?')
+    .run(
+      fields.name?.trim() ?? current.name,
+      fields.expression?.trim() ?? current.expression,
+      fields.targetName?.trim() ?? current.target_name,
+      fields.notes?.trim() ?? current.notes,
+      id
+    )
+}
+
+export function deleteDiceMacro(id: number): void {
+  getDb().prepare('DELETE FROM dice_macro WHERE id = ?').run(id)
+}
+
 export function recordRoll(entry: {
   expression: string
   total: number
@@ -321,6 +737,7 @@ export function upsertNpc(n: Omit<DbNpc, 'id'>): void {
        ON CONFLICT(campaign, name) DO UPDATE SET role = excluded.role`
     )
     .run(n)
+  mirrorNpcToEntity(n)
 }
 
 export function listCanon(campaign: string): CanonFact[] {
@@ -329,16 +746,85 @@ export function listCanon(campaign: string): CanonFact[] {
     .all(campaign) as CanonFact[]
 }
 
-export function addCanon(f: Omit<CanonFact, 'id'>): number {
-  return getDb()
+function addCanonEvent(
+  factId: number,
+  kind: CanonEvent['kind'],
+  detail: string,
+  session: string,
+  source: string
+): void {
+  getDb()
     .prepare(
-      'INSERT INTO canon_fact (campaign, session, fact, status, source) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO canon_event (fact_id, kind, detail, session, source) VALUES (?, ?, ?, ?, ?)'
     )
-    .run(f.campaign, f.session, f.fact, f.status, f.source).lastInsertRowid as number
+    .run(factId, kind, detail, session, source)
+}
+
+export function addCanon(f: Omit<CanonFact, 'id' | 'created_at'>): number {
+  const id = getDb()
+    .prepare(
+      'INSERT INTO canon_fact (campaign, session, fact, status, source, source_ref, pc) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(f.campaign, f.session, f.fact, f.status, f.source, f.source_ref ?? '', f.pc ?? '')
+    .lastInsertRowid as number
+  addCanonEvent(id, f.status === 'confirmed' ? 'confirmed' : 'proposed', '', f.session, f.source)
+  return id
 }
 
 export function setCanonStatus(id: number, status: 'confirmed' | 'proposed'): void {
+  const before = getDb().prepare('SELECT * FROM canon_fact WHERE id = ?').get(id) as
+    | CanonFact
+    | undefined
+  if (!before || before.status === status) return
   getDb().prepare('UPDATE canon_fact SET status = ? WHERE id = ?').run(status, id)
+  addCanonEvent(
+    id,
+    status === 'confirmed' ? 'confirmed' : 'reopened',
+    '',
+    before.session,
+    before.source
+  )
+}
+
+export function updateCanonText(id: number, text: string): void {
+  const before = getDb().prepare('SELECT * FROM canon_fact WHERE id = ?').get(id) as
+    | CanonFact
+    | undefined
+  if (!before || before.fact === text) return
+  getDb().prepare('UPDATE canon_fact SET fact = ? WHERE id = ?').run(text, id)
+  addCanonEvent(id, 'edited', before.fact, before.session, before.source)
+}
+
+export function deleteCanon(id: number): void {
+  getDb().prepare('DELETE FROM canon_fact WHERE id = ?').run(id)
+}
+
+/**
+ * Merge `dropId` into `keepId`: keep gets the merged text plus a merged-in
+ * audit entry mentioning the absorbed fact; the absorbed fact is deleted.
+ */
+export function mergeCanonFacts(keepId: number, dropId: number, mergedText: string): void {
+  const database = getDb()
+  const keep = database.prepare('SELECT * FROM canon_fact WHERE id = ?').get(keepId) as
+    | CanonFact
+    | undefined
+  const drop = database.prepare('SELECT * FROM canon_fact WHERE id = ?').get(dropId) as
+    | CanonFact
+    | undefined
+  if (!keep || !drop || keepId === dropId) return
+  database.transaction(() => {
+    if (keep.fact !== mergedText) {
+      database.prepare('UPDATE canon_fact SET fact = ? WHERE id = ?').run(mergedText, keepId)
+    }
+    addCanonEvent(keepId, 'merged-in', drop.fact, keep.session, keep.source)
+    database.prepare('DELETE FROM canon_fact WHERE id = ?').run(dropId)
+  })()
+}
+
+export function listCanonEvents(factId: number): CanonEvent[] {
+  return getDb()
+    .prepare('SELECT * FROM canon_event WHERE fact_id = ? ORDER BY id')
+    .all(factId) as CanonEvent[]
 }
 
 export function searchCanon(campaign: string, query: string): CanonFact[] {
@@ -353,7 +839,13 @@ export function searchCanon(campaign: string, query: string): CanonFact[] {
 }
 
 export function deleteNpc(id: number): void {
+  const before = getDb().prepare('SELECT * FROM npc WHERE id = ?').get(id) as DbNpc | undefined
   getDb().prepare('DELETE FROM npc WHERE id = ?').run(id)
+  if (before) {
+    getDb()
+      .prepare("DELETE FROM entity WHERE campaign = ? AND type = 'npc' AND name = ?")
+      .run(before.campaign, before.name)
+  }
 }
 
 export function updateNpc(
@@ -367,6 +859,22 @@ export function updateNpc(
   getDb()
     .prepare(`UPDATE npc SET ${sets} WHERE id = @id`)
     .run({ id, ...Object.fromEntries(entries) })
+  if (before) {
+    getDb()
+      .prepare(
+        `INSERT INTO entity (campaign, type, name, role, status, notes)
+         VALUES (@campaign, 'npc', @name, @role, @status, @notes)
+         ON CONFLICT(campaign, type, name) DO UPDATE SET
+           role = excluded.role, status = excluded.status, notes = excluded.notes`
+      )
+      .run({
+        campaign: before.campaign,
+        name: before.name,
+        role: fields.role ?? before.role,
+        status: fields.status ?? before.status,
+        notes: fields.notes ?? before.notes
+      })
+  }
   if (before && fields.status !== undefined && fields.status !== before.status) {
     const from = NPC_STATUS_CS[before.status] ?? before.status
     const to = NPC_STATUS_CS[fields.status] ?? fields.status
@@ -594,4 +1102,272 @@ export function commitCombat(commit: CombatCommit): void {
 
 export function deleteCombat(id: string): void {
   getDb().prepare('DELETE FROM combat WHERE id = ?').run(id)
+}
+
+// ---- party / player characters ----
+
+interface PcRow {
+  id: number
+  campaign: string
+  name: string
+  player: string
+  class_name: string
+  level: number
+  ac: number
+  max_hp: number
+  hp: number
+  perc_bonus: number
+  ins_bonus: number
+  inv_bonus: number
+  languages: string
+  conditions: string
+  notes: string
+}
+
+function pcFromRow(r: PcRow): PlayerCharacter {
+  return {
+    id: r.id,
+    campaign: r.campaign,
+    name: r.name,
+    player: r.player,
+    className: r.class_name,
+    level: r.level,
+    ac: r.ac,
+    maxHp: r.max_hp,
+    hp: r.hp,
+    percBonus: r.perc_bonus,
+    insBonus: r.ins_bonus,
+    invBonus: r.inv_bonus,
+    languages: r.languages,
+    conditions: r.conditions,
+    notes: r.notes
+  }
+}
+
+function getPcRow(id: number): PcRow | undefined {
+  return getDb().prepare('SELECT * FROM pc WHERE id = ?').get(id) as PcRow | undefined
+}
+
+export function listPcs(campaign: string): PlayerCharacter[] {
+  return (getDb()
+    .prepare('SELECT * FROM pc WHERE campaign = ? ORDER BY name COLLATE NOCASE')
+    .all(campaign) as PcRow[]).map(pcFromRow)
+}
+
+/** case-insensitive lookup by exact/partial name inside one campaign (LLM tools) */
+export function findPcByName(campaign: string, name: string): PlayerCharacter | null {
+  const needle = name.trim().toLowerCase()
+  if (!needle) return null
+  const all = listPcs(campaign)
+  return (
+    all.find((p) => p.name.toLowerCase() === needle) ??
+    all.find((p) => p.name.toLowerCase().includes(needle)) ??
+    null
+  )
+}
+
+export function getPc(id: number): PlayerCharacter | null {
+  const row = getPcRow(id)
+  return row ? pcFromRow(row) : null
+}
+
+export function addPc(p: Omit<PlayerCharacter, 'id'>): number {
+  if (!p.name.trim()) throw new Error('Postava musí mít jméno.')
+  return getDb()
+    .prepare(
+      `INSERT INTO pc (campaign, name, player, class_name, level, ac, max_hp, hp,
+        perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes)
+       VALUES (@campaign, @name, @player, @className, @level, @ac, @maxHp, @hp,
+        @percBonus, @insBonus, @invBonus, @languages, @conditions, @notes)`
+    )
+    .run({ ...p, hp: clampHp(p.hp, p.maxHp) }).lastInsertRowid as number
+}
+
+const PC_EDITABLE = new Set([
+  'name',
+  'player',
+  'className',
+  'level',
+  'ac',
+  'maxHp',
+  'hp',
+  'percBonus',
+  'insBonus',
+  'invBonus',
+  'languages',
+  'conditions',
+  'notes'
+])
+
+const PC_COLUMN: Record<string, string> = {
+  className: 'class_name',
+  maxHp: 'max_hp',
+  percBonus: 'perc_bonus',
+  insBonus: 'ins_bonus',
+  invBonus: 'inv_bonus'
+}
+
+export function updatePc(id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>): void {
+  const entries = Object.entries(fields).filter(([k]) => PC_EDITABLE.has(k))
+  if (!entries.length) return
+  const sets = entries.map(([k]) => `${PC_COLUMN[k] ?? k} = @${k}`).join(', ')
+  getDb()
+    .prepare(`UPDATE pc SET ${sets} WHERE id = @id`)
+    .run({ id, ...Object.fromEntries(entries) })
+}
+
+export function deletePc(id: number): void {
+  getDb().prepare('DELETE FROM pc WHERE id = ?').run(id)
+}
+
+/** damage a PC; clamps hp at 0, logs to the live session */
+export function damagePc(id: number, amount: number): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const dmg = Math.max(0, Math.round(amount))
+  const hpAfter = Math.max(0, row.hp - dmg)
+  getDb().prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+  if (dmg > 0) {
+    appendActiveSessionEvent(
+      'pc_damage',
+      `${row.name}: -${dmg} HP (${row.hp} → ${hpAfter})`,
+      { pcId: id, name: row.name, amount: dmg, from: row.hp, to: hpAfter },
+      row.campaign
+    )
+  }
+  return getPc(id)
+}
+
+/** heal a PC; clamps at max HP, logs to the live session */
+export function healPc(id: number, amount: number): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const heal = Math.max(0, Math.round(amount))
+  const hpAfter = Math.min(row.max_hp, row.hp + heal)
+  getDb().prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+  if (heal > 0) {
+    appendActiveSessionEvent(
+      'pc_heal',
+      `${row.name}: +${heal} HP (${row.hp} → ${hpAfter})`,
+      { pcId: id, name: row.name, amount: heal, from: row.hp, to: hpAfter },
+      row.campaign
+    )
+  }
+  return getPc(id)
+}
+
+function writePcConditions(row: PcRow, conditions: string[]): void {
+  getDb().prepare('UPDATE pc SET conditions = ? WHERE id = ?').run(JSON.stringify(conditions), row.id)
+}
+
+/** add a condition/injury to a PC (no-op when already present) */
+export function addPcCondition(id: number, condition: string): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const cond = condition.trim()
+  if (!cond) return pcFromRow(row)
+  const cur = parsePcConditions(row.conditions)
+  if (cur.some((c) => c.toLowerCase() === cond.toLowerCase())) return pcFromRow(row)
+  writePcConditions(row, [...cur, cond])
+  appendActiveSessionEvent(
+    'pc_condition',
+    `${row.name}: stav „${cond}“ přidán`,
+    { pcId: id, name: row.name, condition: cond, action: 'add' },
+    row.campaign
+  )
+  return getPc(id)
+}
+
+export function removePcCondition(id: number, condition: string): PlayerCharacter | null {
+  const row = getPcRow(id)
+  if (!row) return null
+  const cur = parsePcConditions(row.conditions)
+  const next = cur.filter((c) => c !== condition)
+  if (next.length === cur.length) return pcFromRow(row)
+  writePcConditions(row, next)
+  appendActiveSessionEvent(
+    'pc_condition',
+    `${row.name}: stav „${condition}“ odebrán`,
+    { pcId: id, name: row.name, condition, action: 'remove' },
+    row.campaign
+  )
+  return getPc(id)
+}
+
+// ---- PC inventory ----
+
+export function listPcItems(pcId: number): PcItem[] {
+  return getDb()
+    .prepare('SELECT * FROM pc_item WHERE pc_id = ? ORDER BY id')
+    .all(pcId) as PcItem[]
+}
+
+export function addPcItem(pcId: number, item: string, note: string, attuned: boolean): number {
+  if (!item.trim()) throw new Error('Prázdný předmět.')
+  return getDb()
+    .prepare('INSERT INTO pc_item (pc_id, item, attuned, note) VALUES (?, ?, ?, ?)')
+    .run(pcId, item.trim(), attuned ? 1 : 0, note).lastInsertRowid as number
+}
+
+export function deletePcItem(id: number): void {
+  getDb().prepare('DELETE FROM pc_item WHERE id = ?').run(id)
+}
+
+/** toggle attunement — enforces the 3-attuned-items limit, returns false when full */
+export function setPcItemAttuned(id: number, attuned: boolean): boolean {
+  const row = getDb().prepare('SELECT * FROM pc_item WHERE id = ?').get(id) as PcItem | undefined
+  if (!row) return false
+  if (attuned && !row.attuned) {
+    const cnt = getDb()
+      .prepare('SELECT COUNT(*) AS n FROM pc_item WHERE pc_id = ? AND attuned = 1')
+      .get(row.pc_id) as { n: number }
+    if (!canAttune(cnt.n)) return false
+  }
+  getDb().prepare('UPDATE pc_item SET attuned = ? WHERE id = ?').run(attuned ? 1 : 0, id)
+  return true
+}
+
+/** party composition + XP budgets for encounter difficulty estimation */
+export function getPartySnapshot(campaign: string): PartySnapshot {
+  const levels = (getDb()
+    .prepare('SELECT level FROM pc WHERE campaign = ?')
+    .all(campaign) as { level: number }[]).map((r) => r.level)
+  return computePartySnapshot(levels)
+}
+
+// ---- encounter-builder party adapters backed by the real pc table ----
+
+/** lightweight roster view (id/name/level) for the encounter builder UI */
+export function listParty(campaign: string): PartyMember[] {
+  return getDb()
+    .prepare('SELECT id, name, level FROM pc WHERE campaign = ? ORDER BY id')
+    .all(campaign) as PartyMember[]
+}
+
+/**
+ * Replace the roster from the encounter builder's quick editor: updates levels
+ * by name, inserts missing minimal PCs and removes PCs absent from the list.
+ * Full PC management lives in the party tab — this only syncs name+level.
+ */
+export function saveParty(campaign: string, members: { name: string; level: number }[]): void {
+  const clean = members
+    .map((m) => ({ name: m.name.trim(), level: Math.min(20, Math.max(1, Math.round(m.level) || 1)) }))
+    .filter((m) => m.name)
+  getDb().transaction(() => {
+    const existing = getDb().prepare('SELECT id, name FROM pc WHERE campaign = ?').all(campaign) as {
+      id: number
+      name: string
+    }[]
+    const keep = new Set(clean.map((m) => m.name.toLowerCase()))
+    for (const row of existing) {
+      if (!keep.has(row.name.toLowerCase())) {
+        getDb().prepare('DELETE FROM pc WHERE id = ?').run(row.id)
+      }
+    }
+    const upsert = getDb().prepare(
+      `INSERT INTO pc (campaign, name, level) VALUES (?, ?, ?)
+       ON CONFLICT(campaign, name) DO UPDATE SET level = excluded.level`
+    )
+    for (const m of clean) upsert.run(campaign, m.name, m.level)
+  })()
 }

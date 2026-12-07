@@ -3,22 +3,37 @@
 import type {
   AppSettings,
   AssetScan,
+  AudioFile,
   Campaign,
   GalleryScan,
+  CanonEvent,
   CanonFact,
+  ContradictionResult,
   ChatMessage,
   CombatCommit,
   CombatEvent,
   CombatState,
+  DbEntity,
   DbNpc,
+  EntityAlias,
+  EntityWithAliases,
+  DiceMacro,
   Hook,
   LootItem,
   LoreHit,
   MonsterStatblock,
   NpcRelation,
+  PartyMember,
+  PartySnapshot,
   SessionEvent,
   ManualSessionEventKind,
-  SessionRun
+  SessionRun,
+  SessionUiState,
+  PcItem,
+  PlayerCharacter,
+  AiApprovalRequest,
+  AiWriteOperation,
+  AiWritePreview
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -29,6 +44,7 @@ interface LlmResult {
   model: string
   error?: string
   actions?: string[]
+  previews?: AiWritePreview[]
 }
 
 export interface DmApi {
@@ -50,6 +66,10 @@ export interface DmApi {
     ctx?: { campaignId?: string | null; fileRel?: string | null },
     model?: string
   ): Promise<LlmResult>
+  onAiApprovalRequest(cb: (request: AiApprovalRequest) => void): () => void
+  respondAiApproval(id: string, approved: boolean): Promise<boolean>
+  listAiWriteHistory(limit?: number): Promise<AiWriteOperation[]>
+  rollbackAiWrite(opId?: number): Promise<{ ok: boolean; message: string }>
   listNpcs(campaign: string): Promise<DbNpc[]>
   upsertNpc(n: Omit<DbNpc, 'id'>): Promise<boolean>
   deleteNpc(id: number): Promise<boolean>
@@ -61,9 +81,28 @@ export interface DmApi {
   addRelation(npcA: number, npcB: number, relation: string, note: string): Promise<number | false>
   deleteRelation(id: number): Promise<boolean>
   searchLore(campaign: string, query: string): Promise<LoreHit[]>
+  refreshLoreIndex(campaign: string): Promise<number>
+  listEntities(campaign: string): Promise<EntityWithAliases[]>
+  upsertEntity(e: Omit<DbEntity, 'id'>): Promise<boolean>
+  updateEntity(
+    id: number,
+    fields: { name?: string; role?: string; status?: string; notes?: string }
+  ): Promise<boolean>
+  deleteEntity(id: number): Promise<boolean>
+  listAliases(entityId: number): Promise<EntityAlias[]>
+  addAlias(entityId: number, alias: string): Promise<boolean>
+  removeAlias(id: number): Promise<boolean>
+  entityMentions(campaign: string, entityId: number): Promise<LoreHit[]>
+  npcMentions(campaign: string, name: string): Promise<LoreHit[]>
+  npcEntityId(campaign: string, name: string): Promise<number | null>
   listCanon(campaign: string): Promise<CanonFact[]>
-  addCanon(f: Omit<CanonFact, 'id'>): Promise<number>
+  addCanon(f: Omit<CanonFact, 'id' | 'created_at'>): Promise<number>
   setCanonStatus(id: number, status: 'confirmed' | 'proposed'): Promise<boolean>
+  updateCanonText(id: number, text: string): Promise<boolean>
+  deleteCanon(id: number): Promise<boolean>
+  mergeCanon(keepId: number, dropId: number, mergedText: string): Promise<boolean>
+  listCanonEvents(factId: number): Promise<CanonEvent[]>
+  checkCanonContradiction(campaign: string, factText: string): Promise<ContradictionResult>
   listHooks(campaign: string): Promise<Hook[]>
   addHook(campaign: string, pc: string, text: string): Promise<number>
   setHookStatus(id: number, status: 'open' | 'done'): Promise<boolean>
@@ -84,6 +123,9 @@ export interface DmApi {
   listAssets(campaign: string): Promise<AssetScan>
   listGallery(campaign: string): Promise<GalleryScan>
   monsterToMarkdown(m: MonsterStatblock): Promise<string>
+  listParty(campaign: string): Promise<PartyMember[]>
+  saveParty(campaign: string, members: { name: string; level: number }[]): Promise<boolean>
+  getPartySnapshot(campaign: string): Promise<PartySnapshot>
   loadActiveCombat(campaign: string, fileRel: string): Promise<CombatState | null>
   getCombatEvents(combatId: string, limit?: number): Promise<CombatEvent[]>
   commitCombat(commit: CombatCommit): Promise<boolean>
@@ -109,6 +151,45 @@ export interface DmApi {
     text: string,
     data?: unknown
   ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  listPcs(campaign: string): Promise<PlayerCharacter[]>
+  addPc(p: Omit<PlayerCharacter, 'id'>): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  updatePc(id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>): Promise<boolean>
+  deletePc(id: number): Promise<boolean>
+  damagePc(id: number, amount: number): Promise<PlayerCharacter | null>
+  healPc(id: number, amount: number): Promise<PlayerCharacter | null>
+  addPcCondition(id: number, condition: string): Promise<PlayerCharacter | null>
+  removePcCondition(id: number, condition: string): Promise<PlayerCharacter | null>
+  listPcItems(pcId: number): Promise<PcItem[]>
+  addPcItem(
+    pcId: number,
+    item: string,
+    note: string,
+    attuned: boolean
+  ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  deletePcItem(id: number): Promise<boolean>
+  setPcItemAttuned(id: number, attuned: boolean): Promise<boolean>
+  getSessionUiState(campaign: string, fileRel: string): Promise<SessionUiState | null>
+  saveSessionUiState(state: {
+    campaign: string
+    fileRel: string
+    checklistJson: string
+    elapsedMs: number
+    runningSinceMs: number | null
+  }): Promise<boolean>
+  listDiceMacros(campaign: string): Promise<DiceMacro[]>
+  addDiceMacro(macro: {
+    campaign: string
+    name: string
+    expression: string
+    targetName?: string
+    notes?: string
+  }): Promise<boolean>
+  updateDiceMacro(
+    id: number,
+    fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+  ): Promise<boolean>
+  deleteDiceMacro(id: number): Promise<boolean>
+  listAudio(campaign: string): Promise<AudioFile[]>
 }
 
 declare global {

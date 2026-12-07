@@ -10,6 +10,11 @@ const DEFAULTS: AppSettings = {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
     model: 'gpt-5-mini'
+  },
+  aiSafety: {
+    autoApprove: false,
+    dryRun: false,
+    snapshotKeep: 20
   }
 }
 
@@ -24,9 +29,14 @@ export function getSettings(): AppSettings {
   try {
     const raw = readFileSync(settingsPath(), 'utf-8')
     const parsed = JSON.parse(raw)
-    cache = { ...DEFAULTS, ...parsed, llm: { ...DEFAULTS.llm, ...(parsed.llm ?? {}) } }
+    cache = {
+      ...DEFAULTS,
+      ...parsed,
+      llm: { ...DEFAULTS.llm, ...(parsed.llm ?? {}) },
+      aiSafety: { ...DEFAULTS.aiSafety, ...(parsed.aiSafety ?? {}) }
+    }
   } catch {
-    cache = { ...DEFAULTS }
+    cache = { ...DEFAULTS, aiSafety: { ...DEFAULTS.aiSafety } }
   }
   return cache!
 }

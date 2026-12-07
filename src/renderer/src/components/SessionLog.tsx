@@ -20,7 +20,10 @@ const KIND_ICON: Record<SessionEvent['kind'], string> = {
   monster_kill: '☠',
   loot_add: '🎒',
   loot_status: '🎒',
-  npc_status: '👤'
+  npc_status: '👤',
+  pc_damage: '🩸',
+  pc_heal: '💚',
+  pc_condition: '🤕'
 }
 
 const QUICK_PREFIXES = ['party jedná s ', 'zabili ', 'získali ', 'důležité: ', 'hook: ']
@@ -62,6 +65,14 @@ export function SessionLog({
     const t = setInterval(() => void load(), 2500)
     return () => clearInterval(t)
   }, [load, activeSession, isCurrent])
+
+  useEffect(() => {
+    const focus = (): void => {
+      if (isCurrent) inputRef.current?.focus()
+    }
+    window.addEventListener('dmapp:focus-note', focus)
+    return () => window.removeEventListener('dmapp:focus-note', focus)
+  }, [isCurrent])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

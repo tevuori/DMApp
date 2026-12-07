@@ -1,16 +1,25 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
+  CanonEvent,
   CanonFact,
+  ContradictionResult,
   ChatMessage,
   CombatCommit,
   CombatEvent,
   CombatState,
+  DbEntity,
   DbNpc,
+  DiceMacro,
   Hook,
   LootItem,
   MonsterStatblock,
-  ManualSessionEventKind
+  ManualSessionEventKind,
+  PartySnapshot,
+  PcItem,
+  PlayerCharacter,
+  AiApprovalRequest,
+  AiWriteOperation
 } from '../shared/types'
 
 const api = {
@@ -43,6 +52,17 @@ const api = {
     ctx?: { campaignId?: string | null; fileRel?: string | null },
     model?: string
   ) => ipcRenderer.invoke('llm:chat', messages, ctx, model),
+  onAiApprovalRequest: (cb: (request: AiApprovalRequest) => void) => {
+    const handler = (_e: unknown, request: AiApprovalRequest): void => cb(request)
+    ipcRenderer.on('ai:approval-request', handler)
+    return () => ipcRenderer.removeListener('ai:approval-request', handler)
+  },
+  respondAiApproval: (id: string, approved: boolean) =>
+    ipcRenderer.invoke('ai:respondApproval', id, approved),
+  listAiWriteHistory: (limit?: number): Promise<AiWriteOperation[]> =>
+    ipcRenderer.invoke('ai:history', limit),
+  rollbackAiWrite: (opId?: number): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('ai:rollback', opId),
   listNpcs: (campaign: string): Promise<DbNpc[]> =>
     ipcRenderer.invoke('npc:list', campaign),
   upsertNpc: (n: Omit<DbNpc, 'id'>) => ipcRenderer.invoke('npc:upsert', n),
@@ -55,11 +75,37 @@ const api = {
   deleteRelation: (id: number) => ipcRenderer.invoke('npc:deleteRelation', id),
   searchLore: (campaign: string, query: string) =>
     ipcRenderer.invoke('lore:search', campaign, query),
+  refreshLoreIndex: (campaign: string) => ipcRenderer.invoke('lore:refresh', campaign),
+  listEntities: (campaign: string) => ipcRenderer.invoke('entity:list', campaign),
+  upsertEntity: (e: Omit<DbEntity, 'id'>) => ipcRenderer.invoke('entity:upsert', e),
+  updateEntity: (
+    id: number,
+    fields: { name?: string; role?: string; status?: string; notes?: string }
+  ) => ipcRenderer.invoke('entity:update', id, fields),
+  deleteEntity: (id: number) => ipcRenderer.invoke('entity:delete', id),
+  listAliases: (entityId: number) => ipcRenderer.invoke('entity:aliases', entityId),
+  addAlias: (entityId: number, alias: string) =>
+    ipcRenderer.invoke('entity:addAlias', entityId, alias),
+  removeAlias: (id: number) => ipcRenderer.invoke('entity:removeAlias', id),
+  entityMentions: (campaign: string, entityId: number) =>
+    ipcRenderer.invoke('entity:mentions', campaign, entityId),
+  npcMentions: (campaign: string, name: string) =>
+    ipcRenderer.invoke('npc:mentions', campaign, name),
+  npcEntityId: (campaign: string, name: string) =>
+    ipcRenderer.invoke('npc:entityId', campaign, name),
   listCanon: (campaign: string): Promise<CanonFact[]> =>
     ipcRenderer.invoke('canon:list', campaign),
-  addCanon: (f: Omit<CanonFact, 'id'>) => ipcRenderer.invoke('canon:add', f),
+  addCanon: (f: Omit<CanonFact, 'id' | 'created_at'>) => ipcRenderer.invoke('canon:add', f),
   setCanonStatus: (id: number, status: 'confirmed' | 'proposed') =>
     ipcRenderer.invoke('canon:setStatus', id, status),
+  updateCanonText: (id: number, text: string) => ipcRenderer.invoke('canon:updateText', id, text),
+  deleteCanon: (id: number) => ipcRenderer.invoke('canon:delete', id),
+  mergeCanon: (keepId: number, dropId: number, mergedText: string) =>
+    ipcRenderer.invoke('canon:merge', keepId, dropId, mergedText),
+  listCanonEvents: (factId: number): Promise<CanonEvent[]> =>
+    ipcRenderer.invoke('canon:events', factId),
+  checkCanonContradiction: (campaign: string, factText: string): Promise<ContradictionResult> =>
+    ipcRenderer.invoke('canon:checkContradiction', campaign, factText),
   listHooks: (campaign: string): Promise<Hook[]> =>
     ipcRenderer.invoke('hooks:list', campaign),
   addHook: (campaign: string, pc: string, text: string) =>
@@ -77,6 +123,14 @@ const api = {
   listAssets: (campaign: string) => ipcRenderer.invoke('assets:list', campaign),
   listGallery: (campaign: string) => ipcRenderer.invoke('gallery:list', campaign),
   monsterToMarkdown: (m: MonsterStatblock) => ipcRenderer.invoke('monster:toMarkdown', m),
+  listParty: async (campaign: string): Promise<{ id: number; name: string; level: number }[]> =>
+    ((await ipcRenderer.invoke('party:list', campaign)) as PlayerCharacter[]).map((p) => ({
+      id: p.id,
+      name: p.name,
+      level: p.level
+    })),
+  saveParty: (campaign: string, members: { name: string; level: number }[]) =>
+    ipcRenderer.invoke('party:save', campaign, members),
   loadActiveCombat: (campaign: string, fileRel: string): Promise<CombatState | null> =>
     ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
   getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>
@@ -95,7 +149,55 @@ const api = {
     ipcRenderer.invoke('session:listRecent', campaign, fileRel, limit),
   listSessionEvents: (sessionId: number) => ipcRenderer.invoke('session:events', sessionId),
   addSessionEvent: (sessionId: number, kind: ManualSessionEventKind, text: string, data?: unknown) =>
-    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data)
+    ipcRenderer.invoke('session:addEvent', sessionId, kind, text, data),
+  // --- party / PCs ---
+  listPcs: (campaign: string): Promise<PlayerCharacter[]> =>
+    ipcRenderer.invoke('party:list', campaign),
+  addPc: (p: Omit<PlayerCharacter, 'id'>) => ipcRenderer.invoke('party:add', p),
+  updatePc: (id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>) =>
+    ipcRenderer.invoke('party:update', id, fields),
+  deletePc: (id: number) => ipcRenderer.invoke('party:delete', id),
+  damagePc: (id: number, amount: number): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:damage', id, amount),
+  healPc: (id: number, amount: number): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:heal', id, amount),
+  addPcCondition: (id: number, condition: string): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:addCondition', id, condition),
+  removePcCondition: (id: number, condition: string): Promise<PlayerCharacter | null> =>
+    ipcRenderer.invoke('party:removeCondition', id, condition),
+  listPcItems: (pcId: number): Promise<PcItem[]> =>
+    ipcRenderer.invoke('party:listItems', pcId),
+  addPcItem: (pcId: number, item: string, note: string, attuned: boolean) =>
+    ipcRenderer.invoke('party:addItem', pcId, item, note, attuned),
+  deletePcItem: (id: number) => ipcRenderer.invoke('party:deleteItem', id),
+  setPcItemAttuned: (id: number, attuned: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('party:setAttuned', id, attuned),
+  getPartySnapshot: (campaign: string): Promise<PartySnapshot> =>
+    ipcRenderer.invoke('party:getSnapshot', campaign),
+  getSessionUiState: (campaign: string, fileRel: string) =>
+    ipcRenderer.invoke('session:getUiState', campaign, fileRel),
+  saveSessionUiState: (state: {
+    campaign: string
+    fileRel: string
+    checklistJson: string
+    elapsedMs: number
+    runningSinceMs: number | null
+  }) => ipcRenderer.invoke('session:saveUiState', state),
+  listDiceMacros: (campaign: string): Promise<DiceMacro[]> =>
+    ipcRenderer.invoke('diceMacros:list', campaign),
+  addDiceMacro: (macro: {
+    campaign: string
+    name: string
+    expression: string
+    targetName?: string
+    notes?: string
+  }) => ipcRenderer.invoke('diceMacros:add', macro),
+  updateDiceMacro: (
+    id: number,
+    fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+  ) => ipcRenderer.invoke('diceMacros:update', id, fields),
+  deleteDiceMacro: (id: number) => ipcRenderer.invoke('diceMacros:delete', id),
+  listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign)
 }
 
 export type DmApi = typeof api

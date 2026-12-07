@@ -1,26 +1,44 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
 import type { FSWatcher } from 'fs'
-import { listCampaigns, resolveInWorkspace, scanGallery, searchLore } from './campaigns'
+import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery } from './campaigns'
+import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
 import { removeSectionFromText } from './sections'
 import { getSettings, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
 import type { AgentCtx } from './llmTools'
 import {
+  addAlias,
   addCanon,
+  addDiceMacro,
   addHook,
+  deleteCanon,
+  listCanonEvents,
+  mergeCanonFacts,
+  updateCanonText,
   addLoot,
   addRelation,
+  deleteDiceMacro,
+  deleteEntity,
   deleteLoot,
   deleteNpc,
   deleteRelation,
+  entityForNpc,
+  getEntityById,
   getMonster,
+  getSessionUiState,
+  listAliases,
   listCanon,
+  listDiceMacros,
+  listEntities,
   listHooks,
   listLoot,
   listMonsters,
   listNpcs,
   listRelations,
+  removeAlias,
+  updateEntity,
+  upsertEntity,
   commitCombat,
   deleteCombat,
   getActiveCombat,
@@ -29,6 +47,7 @@ import {
   listSessionEvents,
   recordRoll,
   saveMonster,
+  saveSessionUiState,
   setCanonStatus,
   setHookStatus,
   setLootStatus,
@@ -36,20 +55,41 @@ import {
   endSession,
   getActiveSession,
   addSessionEvent,
+  updateDiceMacro,
   updateNpc,
-  upsertNpc
+  upsertNpc,
+  addPc,
+  addPcCondition,
+  addPcItem,
+  damagePc,
+  deletePc,
+  deletePcItem,
+  getPartySnapshot,
+  healPc,
+  listPcItems,
+  listPcs,
+  removePcCondition,
+  setPcItemAttuned,
+  updatePc,
+  saveParty
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { scanAssets } from './assets'
+import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
+import { requestAiApproval, resolveAiApproval } from './aiApproval'
 import type {
   AppSettings,
   ChatMessage,
   CanonFact,
   CombatCommit,
+  ContradictionResult,
+  DbEntity,
   DbNpc,
   LootItem,
-  ManualSessionEventKind
+  ManualSessionEventKind,
+  PlayerCharacter
 } from '../shared/types'
+import { buildContradictionUserPrompt, parseContradictionResponse } from '../shared/canonWorkflow'
 
 const watchers = new Map<string, FSWatcher>()
 
@@ -81,6 +121,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         model: next.llm?.model ?? cur.llm.model,
         // empty string in payload = keep existing key
         apiKey: next.apiKey ? next.apiKey : cur.llm.apiKey
+      },
+      aiSafety: {
+        autoApprove: next.aiSafety?.autoApprove ?? cur.aiSafety.autoApprove,
+        dryRun: next.aiSafety?.dryRun ?? cur.aiSafety.dryRun,
+        snapshotKeep: Math.max(
+          1,
+          Math.min(Math.floor(next.aiSafety?.snapshotKeep ?? cur.aiSafety.snapshotKeep), 100)
+        )
       }
     }
     saveSettings(merged)
@@ -170,8 +218,16 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle(
     'llm:chat',
     (_e, messages: ChatMessage[], ctx?: AgentCtx, model?: string) =>
-      ctx ? llmAgentChat(messages, ctx, model) : llmChat(messages, model)
+      ctx
+        ? llmAgentChat(messages, ctx, model, (request) => requestAiApproval(request, getWindow))
+        : llmChat(messages, model)
   )
+
+  ipcMain.handle('ai:respondApproval', (_e, id: string, approved: boolean) =>
+    resolveAiApproval(id, approved)
+  )
+  ipcMain.handle('ai:history', (_e, limit?: number) => listAiWriteOperations(limit))
+  ipcMain.handle('ai:rollback', (_e, opId?: number) => rollbackAiWriteOperation(opId))
 
   // --- db ---
   ipcMain.handle('npc:list', (_e, campaign: string) => listNpcs(campaign))
@@ -204,14 +260,134 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return true
   })
   ipcMain.handle('lore:search', (_e, campaign: string, query: string) =>
-    searchLore(campaign, query)
+    searchLoreFts(campaign, query)
   )
+  ipcMain.handle('lore:refresh', (_e, campaign: string) => refreshLoreIndex(campaign))
+
+  // --- entities (npc/place/faction/artifact) + aliasy + backlinky ---
+  ipcMain.handle('entity:list', (_e, campaign: string) => listEntities(campaign))
+  ipcMain.handle('entity:upsert', (_e, e: Omit<DbEntity, 'id'>) => {
+    if (!e.name.trim()) return false
+    upsertEntity({ ...e, name: e.name.trim() })
+    // npc-type entities mirror into the npc table, so NpcPanel/relace je vidí
+    if (e.type === 'npc' && isNpcName(e.name.trim())) {
+      upsertNpc({
+        campaign: e.campaign,
+        name: e.name.trim(),
+        role: e.role,
+        status: e.status || 'alive',
+        canon: 0,
+        notes: e.notes
+      })
+    }
+    return true
+  })
+  ipcMain.handle(
+    'entity:update',
+    (_e, id: number, fields: { name?: string; role?: string; status?: string; notes?: string }) => {
+      updateEntity(id, fields)
+      return true
+    }
+  )
+  ipcMain.handle('entity:delete', (_e, id: number) => {
+    // npc-type mirror: drop the npc row too, or it would re-mirror on next doc parse
+    const row = getEntityById(id)
+    deleteEntity(id)
+    if (row?.type === 'npc') {
+      const npc = listNpcs(row.campaign).find((n) => n.name === row.name)
+      if (npc) deleteNpc(npc.id)
+    }
+    return true
+  })
+  ipcMain.handle('entity:aliases', (_e, entityId: number) => listAliases(entityId))
+  ipcMain.handle('entity:addAlias', (_e, entityId: number, alias: string) =>
+    addAlias(entityId, alias)
+  )
+  ipcMain.handle('entity:removeAlias', (_e, id: number) => {
+    removeAlias(id)
+    return true
+  })
+  /** all mentions of an entity = canonical name + all aliases, merged */
+  ipcMain.handle('entity:mentions', (_e, campaign: string, entityId: number) => {
+    const all = listEntities(campaign)
+    const entity = all.find((x) => x.id === entityId)
+    if (!entity) return []
+    return entityMentions(campaign, [entity.name, ...entity.aliases])
+  })
+  /** mentions of an NPC by name — NPC panel backlinky (name + aliasy z mirror entity) */
+  ipcMain.handle('npc:mentions', (_e, campaign: string, name: string) => {
+    const mirror = entityForNpc(campaign, name)
+    const aliases = mirror ? listAliases(mirror.id).map((a) => a.alias) : []
+    return entityMentions(campaign, [name, ...aliases])
+  })
+  /** entity id of the NPC mirror row — pro editaci aliasů v NPC detailu */
+  ipcMain.handle('npc:entityId', (_e, campaign: string, name: string) => {
+    const mirror = entityForNpc(campaign, name)
+    if (mirror) return mirror.id
+    // NPC exists in npc table but mirror missing (edge) — create it
+    const npc = listNpcs(campaign).find((n) => n.name === name)
+    if (!npc) return null
+    upsertEntity({
+      campaign,
+      type: 'npc',
+      name: npc.name,
+      role: npc.role,
+      status: npc.status,
+      notes: npc.notes
+    })
+    return entityForNpc(campaign, name)?.id ?? null
+  })
   ipcMain.handle('canon:list', (_e, campaign: string) => listCanon(campaign))
-  ipcMain.handle('canon:add', (_e, f: Omit<CanonFact, 'id'>) => addCanon(f))
+  ipcMain.handle('canon:add', (_e, f: Omit<CanonFact, 'id' | 'created_at'>) => addCanon(f))
   ipcMain.handle('canon:setStatus', (_e, id: number, status: 'confirmed' | 'proposed') => {
     setCanonStatus(id, status)
     return true
   })
+  ipcMain.handle('canon:updateText', (_e, id: number, text: string) => {
+    if (!text.trim()) return false
+    updateCanonText(id, text.trim())
+    return true
+  })
+  ipcMain.handle('canon:delete', (_e, id: number) => {
+    deleteCanon(id)
+    return true
+  })
+  ipcMain.handle('canon:merge', (_e, keepId: number, dropId: number, mergedText: string) => {
+    if (!mergedText.trim()) return false
+    mergeCanonFacts(keepId, dropId, mergedText.trim())
+    return true
+  })
+  ipcMain.handle('canon:events', (_e, factId: number) => listCanonEvents(factId))
+  // LLM contradiction check of a candidate fact against confirmed canon.
+  // Degrades gracefully (unavailable) without an API key or confirmed facts.
+  ipcMain.handle(
+    'canon:checkContradiction',
+    async (_e, campaign: string, factText: string): Promise<ContradictionResult> => {
+      const confirmed = listCanon(campaign).filter((f) => f.status === 'confirmed')
+      if (confirmed.length === 0) return { ok: true, conflicts: [] }
+      const res = await llmChat([
+        {
+          role: 'system',
+          content:
+            'Jsi přesný český kontrolor konzistence faktů fantasy kampaně. ' +
+            'Odpovídáš striktně v požadovaném formátu, bez omáčky.'
+        },
+        {
+          role: 'user',
+          content: buildContradictionUserPrompt(
+            factText,
+            confirmed.map((f) => f.fact)
+          )
+        }
+      ])
+      if (!res.ok) return { ok: false, unavailable: true, error: res.error, conflicts: [] }
+      const hits = parseContradictionResponse(res.content, confirmed.length)
+      return {
+        ok: true,
+        conflicts: hits.map((h) => ({ fact: confirmed[h.index], reason: h.reason }))
+      }
+    }
+  )
   ipcMain.handle('hooks:list', (_e, campaign: string) => listHooks(campaign))
   ipcMain.handle('hooks:add', (_e, campaign: string, pc: string, text: string) =>
     addHook(campaign, pc, text)
@@ -252,6 +428,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('monster:toMarkdown', (_e, m: Parameters<typeof monsterToMarkdown>[0]) =>
     monsterToMarkdown(m)
   )
+  ipcMain.handle('party:save', (_e, campaign: string, members: { name: string; level: number }[]) => {
+    saveParty(campaign, members)
+    return true
+  })
   ipcMain.handle('combat:loadActive', (_e, campaign: string, fileRel: string) =>
     getActiveCombat(campaign, fileRel)
   )
@@ -271,6 +451,54 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       return true
     }
   )
+
+  // --- party / PCs ---
+  ipcMain.handle('party:list', (_e, campaign: string) => listPcs(campaign))
+  ipcMain.handle('party:add', (_e, p: Omit<PlayerCharacter, 'id'>) => {
+    try {
+      return { ok: true, id: addPc(p) }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle(
+    'party:update',
+    (_e, id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>) => {
+      updatePc(id, fields)
+      return true
+    }
+  )
+  ipcMain.handle('party:delete', (_e, id: number) => {
+    deletePc(id)
+    return true
+  })
+  ipcMain.handle('party:damage', (_e, id: number, amount: number) => damagePc(id, amount))
+  ipcMain.handle('party:heal', (_e, id: number, amount: number) => healPc(id, amount))
+  ipcMain.handle('party:addCondition', (_e, id: number, condition: string) =>
+    addPcCondition(id, condition)
+  )
+  ipcMain.handle('party:removeCondition', (_e, id: number, condition: string) =>
+    removePcCondition(id, condition)
+  )
+  ipcMain.handle('party:listItems', (_e, pcId: number) => listPcItems(pcId))
+  ipcMain.handle(
+    'party:addItem',
+    (_e, pcId: number, item: string, note: string, attuned: boolean) => {
+      try {
+        return { ok: true, id: addPcItem(pcId, item, note, attuned) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+  ipcMain.handle('party:deleteItem', (_e, id: number) => {
+    deletePcItem(id)
+    return true
+  })
+  ipcMain.handle('party:setAttuned', (_e, id: number, attuned: boolean) =>
+    setPcItemAttuned(id, attuned)
+  )
+  ipcMain.handle('party:getSnapshot', (_e, campaign: string) => getPartySnapshot(campaign))
 
   // --- live session log ---
   ipcMain.handle(
@@ -305,4 +533,66 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       }
     }
   )
+
+  // --- persistent checklist/timer state ---
+  ipcMain.handle('session:getUiState', (_e, campaign: string, fileRel: string) =>
+    getSessionUiState(campaign, fileRel)
+  )
+  ipcMain.handle(
+    'session:saveUiState',
+    (
+      _e,
+      state: {
+        campaign: string
+        fileRel: string
+        checklistJson: string
+        elapsedMs: number
+        runningSinceMs: number | null
+      }
+    ) => {
+      if (!state.campaign || !state.fileRel) return false
+      saveSessionUiState(state)
+      return true
+    }
+  )
+
+  // --- custom dice macros ---
+  ipcMain.handle('diceMacros:list', (_e, campaign: string) => listDiceMacros(campaign))
+  ipcMain.handle(
+    'diceMacros:add',
+    (
+      _e,
+      macro: { campaign: string; name: string; expression: string; targetName?: string; notes?: string }
+    ) => {
+      if (!macro.campaign || !macro.name.trim() || !macro.expression.trim()) return false
+      try {
+        addDiceMacro(macro)
+        return true
+      } catch {
+        return false
+      }
+    }
+  )
+  ipcMain.handle(
+    'diceMacros:update',
+    (
+      _e,
+      id: number,
+      fields: { name?: string; expression?: string; targetName?: string; notes?: string }
+    ) => {
+      try {
+        updateDiceMacro(id, fields)
+        return true
+      } catch {
+        return false
+      }
+    }
+  )
+  ipcMain.handle('diceMacros:delete', (_e, id: number) => {
+    deleteDiceMacro(id)
+    return true
+  })
+
+  // --- local audio scan ---
+  ipcMain.handle('audio:list', (_e, campaign: string) => scanAudio(campaign))
 }

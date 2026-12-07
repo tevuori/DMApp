@@ -1,7 +1,8 @@
-import type { ChatMessage, ToolCall } from '../shared/types'
+import type { AiWritePreview, ChatMessage, ToolCall } from '../shared/types'
 import { getSettings } from './settings'
 import { getDb } from './db'
 import { execTool, TOOLS, type AgentCtx } from './llmTools'
+import type { AiApprovalFn } from './aiSafety'
 
 export interface LlmResult {
   ok: boolean
@@ -10,6 +11,8 @@ export interface LlmResult {
   error?: string
   /** human-readable log of executed tool actions (agent mode) */
   actions?: string[]
+  /** diffs computed by dry-run document writes, for direct chat display */
+  previews?: AiWritePreview[]
 }
 
 interface RawResponse {
@@ -86,11 +89,14 @@ const MAX_LOOPS = 6
 export async function llmAgentChat(
   messages: ChatMessage[],
   ctx: AgentCtx,
-  model?: string
+  model?: string,
+  approveWrite?: AiApprovalFn
 ): Promise<LlmResult> {
   const useModel = model || getSettings().llm.model
   const actions: string[] = []
+  const writePreviews: AiWritePreview[] = []
   const msgs: ChatMessage[] = [...messages]
+  const runCtx: AgentCtx = { ...ctx, approveWrite, writePreviews }
 
   for (let i = 0; i < MAX_LOOPS; i++) {
     const res = await rawChat(msgs, useModel, true)
@@ -104,7 +110,14 @@ export async function llmAgentChat(
           return { ok: true, content, model: useModel }
         }
       }
-      return { ok: false, content: '', model: useModel, error: res.error ?? 'prázdná odpověď', actions }
+      return {
+        ok: false,
+        content: '',
+        model: useModel,
+        error: res.error ?? 'prázdná odpověď',
+        actions,
+        previews: writePreviews
+      }
     }
     const msg = res.message
     // echo back only protocol fields — providers may reject extra keys
@@ -114,13 +127,13 @@ export async function llmAgentChat(
     if (calls.length === 0) {
       const content = msg.content ?? ''
       logLlm('agent', useModel, JSON.stringify(msgs), content)
-      return { ok: true, content, model: useModel, actions }
+      return { ok: true, content, model: useModel, actions, previews: writePreviews }
     }
     for (const call of calls) {
       let result: string
       try {
         const args = JSON.parse(call.function.arguments || '{}')
-        result = await execTool(call.function.name, args, ctx, actions)
+        result = await execTool(call.function.name, args, runCtx, actions)
       } catch (err) {
         result = `Chyba nástroje: ${err}`
       }
@@ -129,5 +142,5 @@ export async function llmAgentChat(
   }
   const content = '⚠ Agent se zacyklil v nástrojích (max iterací).'
   logLlm('agent', useModel, JSON.stringify(msgs), content)
-  return { ok: true, content, model: useModel, actions }
+  return { ok: true, content, model: useModel, actions, previews: writePreviews }
 }

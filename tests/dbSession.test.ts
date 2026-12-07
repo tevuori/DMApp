@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -58,6 +58,84 @@ test('SQLite session log records manual and automatic events only while active',
       .get() as { n: number }
     assert.equal(rollCount.n, 2)
     assert.equal(db.listRecentSessions('c1', 'c1/test.md')[0]?.id, sessionId)
+
+    // Guarded AI writes persist restorable compressed snapshots; undoing the
+    // undo row restores the AI edit again (redo), and dry-run leaves the file alone.
+    const workspace = mkdtempSync(join(tmpdir(), 'dmapp-ai-safety-workspace-'))
+    try {
+      mkdirSync(join(workspace, 'c1'), { recursive: true })
+      const rel = 'c1/ai-test.md'
+      writeFileSync(join(workspace, rel), 'Základ dokumentu\n', 'utf-8')
+      const settings = await import('../src/main/settings.js')
+      settings.saveSettings({
+        workspaceRoot: workspace,
+        llm: { baseUrl: 'http://test.invalid', apiKey: '', model: 'test' },
+        aiSafety: { autoApprove: true, dryRun: false, snapshotKeep: 10 }
+      })
+      const safety = await import('../src/main/aiSafety.js')
+      const applied = await safety.guardedDocumentWrite({
+        fileRel: rel,
+        tool: 'append_to_document',
+        args: { markdown: 'AI doplněk' },
+        summary: 'testovací AI přidání',
+        mutate: (cur) => `${cur.replace(/\s*$/, '')}\n\nAI doplněk\n`
+      })
+      assert.equal(applied.state, 'applied')
+      assert.match(readFileSync(join(workspace, rel), 'utf-8'), /AI doplněk/)
+      assert.ok(applied.diff.includes('+AI doplněk'))
+
+      const undo = safety.rollbackAiWriteOperation(applied.opId)
+      assert.equal(undo.ok, true)
+      assert.equal(readFileSync(join(workspace, rel), 'utf-8'), 'Základ dokumentu\n')
+
+      const redo = safety.rollbackAiWriteOperation()
+      assert.equal(redo.ok, true)
+      assert.match(readFileSync(join(workspace, rel), 'utf-8'), /AI doplněk/)
+
+      settings.saveSettings({
+        workspaceRoot: workspace,
+        llm: { baseUrl: 'http://test.invalid', apiKey: '', model: 'test' },
+        aiSafety: { autoApprove: true, dryRun: true, snapshotKeep: 10 }
+      })
+      const beforeDryRun = readFileSync(join(workspace, rel), 'utf-8')
+      const dry = await safety.guardedDocumentWrite({
+        fileRel: rel,
+        tool: 'append_to_document',
+        args: { markdown: 'DRY only' },
+        summary: 'dry-run test',
+        mutate: (cur) => `${cur}DRY only\n`
+      })
+      assert.equal(dry.state, 'dry-run')
+      assert.equal(readFileSync(join(workspace, rel), 'utf-8'), beforeDryRun)
+      assert.ok(dry.diff.includes('+DRY only'))
+      const history = safety.listAiWriteOperations(10)
+      assert.ok(history.some((op) => op.status === 'dry-run' && op.summary === 'dry-run test'))
+      assert.ok(history.every((op) => op.snapshotsExpired === false))
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+    // persistent checklist/timer state survives as a SQLite row
+    db.saveSessionUiState({
+      campaign: 'c1',
+      fileRel: 'c1/test.md',
+      checklistJson: '{"scena-1":42}',
+      elapsedMs: 61000,
+      runningSinceMs: null
+    })
+    const ui = db.getSessionUiState('c1', 'c1/test.md')
+    assert.equal(ui?.checklistJson, '{"scena-1":42}')
+    assert.equal(ui?.elapsedMs, 61000)
+    assert.equal(ui?.runningSinceMs, null)
+
+    // custom dice macros are campaign-scoped and editable
+    db.addDiceMacro({ campaign: 'c1', name: 'Zásah', expression: '1d20+6', targetName: 'Bandit' })
+    const macro = db.listDiceMacros('c1')[0]
+    assert.equal(macro.expression, '1d20+6')
+    assert.equal(macro.targetName, 'Bandit')
+    db.updateDiceMacro(macro.id, { expression: '1d20+7' })
+    assert.equal(db.listDiceMacros('c1')[0]?.expression, '1d20+7')
+    db.deleteDiceMacro(macro.id)
+    assert.equal(db.listDiceMacros('c1').length, 0)
   } finally {
     rmSync(userData, { recursive: true, force: true })
   }

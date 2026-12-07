@@ -79,9 +79,54 @@ export interface LlmSettings {
   model: string
 }
 
+export interface AiSafetySettings {
+  /** true = apply document writes without a confirmation dialog */
+  autoApprove: boolean
+  /** true = document-writing tools only report what they would change */
+  dryRun: boolean
+  /** number of compact snapshots retained per file */
+  snapshotKeep: number
+}
+
 export interface AppSettings {
   workspaceRoot: string
   llm: LlmSettings
+  aiSafety: AiSafetySettings
+}
+
+export type AiWriteOpStatus = 'applied' | 'dry-run' | 'rejected' | 'rolled-back'
+
+/** metadata of one AI document write operation; snapshots stay in the main process DB */
+export interface AiWriteOperation {
+  id: number
+  tool: string
+  fileRel: string
+  argsJson: string
+  summary: string
+  diff: string
+  dryRun: boolean
+  status: AiWriteOpStatus
+  rollbackOf: number | null
+  /** metadata remains in history, but rotated snapshot payloads are no longer restorable */
+  snapshotsExpired: boolean
+  ts: string
+}
+
+export interface AiApprovalRequest {
+  id: string
+  tool: string
+  fileRel: string
+  summary: string
+  diff: string
+  argsJson: string
+}
+
+/** dry-run preview surfaced directly in chat, not only inside the hidden tool protocol */
+export interface AiWritePreview {
+  tool: string
+  fileRel: string
+  summary: string
+  diff: string
 }
 
 export interface DbNpc {
@@ -105,6 +150,32 @@ export interface NpcRelation {
   b_name?: string
 }
 
+// ---- lore entities (NPC / místa / frakce / artefakty) ----
+
+export type EntityType = 'npc' | 'place' | 'faction' | 'artifact'
+
+export interface DbEntity {
+  id: number
+  campaign: string
+  type: EntityType
+  name: string
+  role: string
+  status: string
+  notes: string
+}
+
+export interface EntityAlias {
+  id: number
+  entity_id: number
+  campaign: string
+  alias: string
+  alias_fold: string
+}
+
+export interface EntityWithAliases extends DbEntity {
+  aliases: string[]
+}
+
 /** one mention of a query inside campaign markdown files */
 export interface LoreHit {
   /** file rel path */
@@ -122,6 +193,79 @@ export interface CanonFact {
   fact: string
   status: 'confirmed' | 'proposed'
   source: string
+  /** clickable origin reference: "file.md", "file.md#anchor" or "file.md:42" */
+  source_ref?: string
+  /** PC name the fact is tied to, '' when general */
+  pc?: string
+  created_at?: string
+}
+
+export type CanonEventKind =
+  | 'proposed'
+  | 'confirmed'
+  | 'reopened'
+  | 'edited'
+  | 'merged-in'
+  | 'merged-away'
+
+/** one entry of a fact's audit trail */
+export interface CanonEvent {
+  id: number
+  fact_id: number
+  kind: CanonEventKind
+  /** detail — old text for edits, merged-away fact text for merges */
+  detail: string
+  session: string
+  source: string
+  ts: string
+}
+
+/** result of the LLM contradiction check (canon:checkContradiction) */
+export interface ContradictionResult {
+  ok: boolean
+  /** true when the check could not run (no API key / no confirmed facts / LLM error) */
+  unavailable?: boolean
+  error?: string
+  conflicts: { fact: CanonFact; reason: string }[]
+}
+
+// ---- party / player characters ----
+
+export interface PlayerCharacter {
+  id: number
+  campaign: string
+  name: string
+  player: string
+  className: string
+  level: number
+  ac: number
+  maxHp: number
+  hp: number
+  /** skill modifiers — passive score = 10 + bonus */
+  percBonus: number
+  insBonus: number
+  invBonus: number
+  languages: string
+  /** JSON array of active condition/injury names */
+  conditions: string
+  notes: string
+}
+
+export interface PcItem {
+  id: number
+  pc_id: number
+  item: string
+  attuned: number
+  note: string
+}
+
+/** party composition consumed by encounter difficulty estimation */
+export interface PartySnapshot {
+  count: number
+  levels: number[]
+  averageLevel: number
+  /** sum of XP budget thresholds per difficulty (DMG-style) */
+  xpBudget: { easy: number; medium: number; hard: number; deadly: number }
 }
 
 export interface Hook {
@@ -130,6 +274,25 @@ export interface Hook {
   pc: string
   text: string
   status: 'open' | 'done'
+}
+
+// ---- party profile (encounter difficulty) ----
+
+export interface PartyMember {
+  id: number
+  campaign: string
+  name: string
+  level: number
+}
+
+/**
+ * Flattened party view consumed by the difficulty math. Deliberately minimal
+ * so it can later be backed by full PC management without touching callers.
+ */
+export interface PartySnapshot {
+  count: number
+  levels: number[]
+  averageLevel: number
 }
 
 export interface LootItem {
@@ -153,6 +316,9 @@ export type SessionEventKind =
   | 'loot_add'
   | 'loot_status'
   | 'npc_status'
+  | 'pc_damage'
+  | 'pc_heal'
+  | 'pc_condition'
 
 export type ManualSessionEventKind = Extract<SessionEventKind, 'note' | 'monster_kill'>
 
@@ -163,6 +329,39 @@ export interface SessionRun {
   title: string
   started_at: string
   ended_at: string | null
+}
+
+/** Persistent UI state of a session document (checklist + timer). */
+export interface SessionUiState {
+  campaign: string
+  fileRel: string
+  /** JSON object mapping section anchor → elapsed seconds when checked */
+  checklistJson: string
+  /** accumulated timer milliseconds, excluding an active running segment */
+  elapsedMs: number
+  /** epoch milliseconds when the running segment started; null when paused */
+  runningSinceMs: number | null
+  updatedAt: string
+}
+
+/** User-defined named dice macro, optionally attached to a creature/NPC/PC. */
+export interface DiceMacro {
+  id: number
+  campaign: string
+  name: string
+  expression: string
+  targetName: string
+  notes: string
+  createdAt: string
+}
+
+/** Local audio file found in a campaign subtree. */
+export interface AudioFile {
+  rel: string
+  name: string
+  abs: string
+  dir: string
+  size: number
 }
 
 export interface SessionEvent {
