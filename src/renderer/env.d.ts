@@ -5,7 +5,9 @@ import type {
   AssetScan,
   Campaign,
   GalleryScan,
+  CanonEvent,
   CanonFact,
+  ContradictionResult,
   ChatMessage,
   CombatCommit,
   CombatEvent,
@@ -62,8 +64,13 @@ export interface DmApi {
   deleteRelation(id: number): Promise<boolean>
   searchLore(campaign: string, query: string): Promise<LoreHit[]>
   listCanon(campaign: string): Promise<CanonFact[]>
-  addCanon(f: Omit<CanonFact, 'id'>): Promise<number>
+  addCanon(f: Omit<CanonFact, 'id' | 'created_at'>): Promise<number>
   setCanonStatus(id: number, status: 'confirmed' | 'proposed'): Promise<boolean>
+  updateCanonText(id: number, text: string): Promise<boolean>
+  deleteCanon(id: number): Promise<boolean>
+  mergeCanon(keepId: number, dropId: number, mergedText: string): Promise<boolean>
+  listCanonEvents(factId: number): Promise<CanonEvent[]>
+  checkCanonContradiction(campaign: string, factText: string): Promise<ContradictionResult>
   listHooks(campaign: string): Promise<Hook[]>
   addHook(campaign: string, pc: string, text: string): Promise<number>
   setHookStatus(id: number, status: 'open' | 'done'): Promise<boolean>

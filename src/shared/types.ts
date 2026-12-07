@@ -122,6 +122,38 @@ export interface CanonFact {
   fact: string
   status: 'confirmed' | 'proposed'
   source: string
+  /** clickable origin reference: "file.md", "file.md#anchor" or "file.md:42" */
+  source_ref: string
+  created_at?: string
+}
+
+export type CanonEventKind =
+  | 'proposed'
+  | 'confirmed'
+  | 'reopened'
+  | 'edited'
+  | 'merged-in'
+  | 'merged-away'
+
+/** one entry of a fact's audit trail */
+export interface CanonEvent {
+  id: number
+  fact_id: number
+  kind: CanonEventKind
+  /** detail — old text for edits, merged-away fact text for merges */
+  detail: string
+  session: string
+  source: string
+  ts: string
+}
+
+/** result of the LLM contradiction check (canon:checkContradiction) */
+export interface ContradictionResult {
+  ok: boolean
+  /** true when the check could not run (no API key / no confirmed facts / LLM error) */
+  unavailable?: boolean
+  error?: string
+  conflicts: { fact: CanonFact; reason: string }[]
 }
 
 export interface Hook {

@@ -1,7 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
+  CanonEvent,
   CanonFact,
+  ContradictionResult,
   ChatMessage,
   CombatCommit,
   CombatEvent,
@@ -57,9 +59,17 @@ const api = {
     ipcRenderer.invoke('lore:search', campaign, query),
   listCanon: (campaign: string): Promise<CanonFact[]> =>
     ipcRenderer.invoke('canon:list', campaign),
-  addCanon: (f: Omit<CanonFact, 'id'>) => ipcRenderer.invoke('canon:add', f),
+  addCanon: (f: Omit<CanonFact, 'id' | 'created_at'>) => ipcRenderer.invoke('canon:add', f),
   setCanonStatus: (id: number, status: 'confirmed' | 'proposed') =>
     ipcRenderer.invoke('canon:setStatus', id, status),
+  updateCanonText: (id: number, text: string) => ipcRenderer.invoke('canon:updateText', id, text),
+  deleteCanon: (id: number) => ipcRenderer.invoke('canon:delete', id),
+  mergeCanon: (keepId: number, dropId: number, mergedText: string) =>
+    ipcRenderer.invoke('canon:merge', keepId, dropId, mergedText),
+  listCanonEvents: (factId: number): Promise<CanonEvent[]> =>
+    ipcRenderer.invoke('canon:events', factId),
+  checkCanonContradiction: (campaign: string, factText: string): Promise<ContradictionResult> =>
+    ipcRenderer.invoke('canon:checkContradiction', campaign, factText),
   listHooks: (campaign: string): Promise<Hook[]> =>
     ipcRenderer.invoke('hooks:list', campaign),
   addHook: (campaign: string, pc: string, text: string) =>
