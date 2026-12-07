@@ -3,6 +3,7 @@ import Database from 'better-sqlite3'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import type {
+  CanonEvent,
   CanonFact,
   CombatCommit,
   CombatEvent,
@@ -167,8 +168,46 @@ export function getDb(): Database.Database {
       INSERT INTO canon_fts(canon_fts, rowid, fact, campaign, session)
       VALUES ('delete', old.id, old.fact, old.campaign, old.session);
     END;
+    CREATE TABLE IF NOT EXISTS canon_event (
+      id INTEGER PRIMARY KEY,
+      fact_id INTEGER NOT NULL REFERENCES canon_fact(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN (
+        'proposed','confirmed','reopened','edited','merged-in','merged-away'
+      )),
+      detail TEXT DEFAULT '',
+      session TEXT DEFAULT '',
+      source TEXT DEFAULT '',
+      ts TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS canon_event_fact_idx ON canon_event(fact_id, id);
   `)
+  // incremental migrations — added after the first release
+  const cols = getDbCols(db, 'canon_fact')
+  if (!cols.includes('source_ref')) {
+    db.exec("ALTER TABLE canon_fact ADD COLUMN source_ref TEXT DEFAULT ''")
+  }
+  // FTS external-content table has no update trigger in early DBs — without it
+  // edited fact texts would stay stale in the index
+  const hasUpdateTrigger = (db
+    .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name='canon_au'")
+    .get() as { n: number }).n > 0
+  if (!hasUpdateTrigger) {
+    db.exec(`
+      CREATE TRIGGER canon_au AFTER UPDATE ON canon_fact BEGIN
+        INSERT INTO canon_fts(canon_fts, rowid, fact, campaign, session)
+        VALUES ('delete', old.id, old.fact, old.campaign, old.session);
+        INSERT INTO canon_fts(rowid, fact, campaign, session)
+        VALUES (new.id, new.fact, new.campaign, new.session);
+      END;
+    `)
+  }
   return db
+}
+
+function getDbCols(database: Database.Database, table: string): string[] {
+  return (database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+    (c) => c.name
+  )
 }
 
 // ---- live session log ----
@@ -329,16 +368,85 @@ export function listCanon(campaign: string): CanonFact[] {
     .all(campaign) as CanonFact[]
 }
 
-export function addCanon(f: Omit<CanonFact, 'id'>): number {
-  return getDb()
+function addCanonEvent(
+  factId: number,
+  kind: CanonEvent['kind'],
+  detail: string,
+  session: string,
+  source: string
+): void {
+  getDb()
     .prepare(
-      'INSERT INTO canon_fact (campaign, session, fact, status, source) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO canon_event (fact_id, kind, detail, session, source) VALUES (?, ?, ?, ?, ?)'
     )
-    .run(f.campaign, f.session, f.fact, f.status, f.source).lastInsertRowid as number
+    .run(factId, kind, detail, session, source)
+}
+
+export function addCanon(f: Omit<CanonFact, 'id' | 'created_at'>): number {
+  const id = getDb()
+    .prepare(
+      'INSERT INTO canon_fact (campaign, session, fact, status, source, source_ref) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .run(f.campaign, f.session, f.fact, f.status, f.source, f.source_ref ?? '')
+    .lastInsertRowid as number
+  addCanonEvent(id, f.status === 'confirmed' ? 'confirmed' : 'proposed', '', f.session, f.source)
+  return id
 }
 
 export function setCanonStatus(id: number, status: 'confirmed' | 'proposed'): void {
+  const before = getDb().prepare('SELECT * FROM canon_fact WHERE id = ?').get(id) as
+    | CanonFact
+    | undefined
+  if (!before || before.status === status) return
   getDb().prepare('UPDATE canon_fact SET status = ? WHERE id = ?').run(status, id)
+  addCanonEvent(
+    id,
+    status === 'confirmed' ? 'confirmed' : 'reopened',
+    '',
+    before.session,
+    before.source
+  )
+}
+
+export function updateCanonText(id: number, text: string): void {
+  const before = getDb().prepare('SELECT * FROM canon_fact WHERE id = ?').get(id) as
+    | CanonFact
+    | undefined
+  if (!before || before.fact === text) return
+  getDb().prepare('UPDATE canon_fact SET fact = ? WHERE id = ?').run(text, id)
+  addCanonEvent(id, 'edited', before.fact, before.session, before.source)
+}
+
+export function deleteCanon(id: number): void {
+  getDb().prepare('DELETE FROM canon_fact WHERE id = ?').run(id)
+}
+
+/**
+ * Merge `dropId` into `keepId`: keep gets the merged text plus a merged-in
+ * audit entry mentioning the absorbed fact; the absorbed fact is deleted.
+ */
+export function mergeCanonFacts(keepId: number, dropId: number, mergedText: string): void {
+  const database = getDb()
+  const keep = database.prepare('SELECT * FROM canon_fact WHERE id = ?').get(keepId) as
+    | CanonFact
+    | undefined
+  const drop = database.prepare('SELECT * FROM canon_fact WHERE id = ?').get(dropId) as
+    | CanonFact
+    | undefined
+  if (!keep || !drop || keepId === dropId) return
+  database.transaction(() => {
+    if (keep.fact !== mergedText) {
+      database.prepare('UPDATE canon_fact SET fact = ? WHERE id = ?').run(mergedText, keepId)
+    }
+    addCanonEvent(keepId, 'merged-in', drop.fact, keep.session, keep.source)
+    database.prepare('DELETE FROM canon_fact WHERE id = ?').run(dropId)
+  })()
+}
+
+export function listCanonEvents(factId: number): CanonEvent[] {
+  return getDb()
+    .prepare('SELECT * FROM canon_event WHERE fact_id = ? ORDER BY id')
+    .all(factId) as CanonEvent[]
 }
 
 export function searchCanon(campaign: string, query: string): CanonFact[] {

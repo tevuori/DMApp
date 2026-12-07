@@ -208,7 +208,14 @@ export async function execTool(
       const fact = str('fact')
       if (!fact) return 'Prázdný fakt.'
       const status = args.confirmed === false ? 'proposed' : 'confirmed'
-      addCanon({ campaign: ctx.campaignId, session: str('session'), fact, status, source: 'llm' })
+      addCanon({
+        campaign: ctx.campaignId,
+        session: str('session'),
+        fact,
+        status,
+        source: 'llm',
+        source_ref: ctx.fileRel ?? ''
+      })
       actions.push(`📜 kanon (${status}): ${fact.slice(0, 60)}`)
       return `Fakt zapsán do kanonu jako ${status}.`
     }

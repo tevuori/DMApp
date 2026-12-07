@@ -9,6 +9,10 @@ import type { AgentCtx } from './llmTools'
 import {
   addCanon,
   addHook,
+  deleteCanon,
+  listCanonEvents,
+  mergeCanonFacts,
+  updateCanonText,
   addLoot,
   addRelation,
   deleteLoot,
@@ -46,10 +50,12 @@ import type {
   ChatMessage,
   CanonFact,
   CombatCommit,
+  ContradictionResult,
   DbNpc,
   LootItem,
   ManualSessionEventKind
 } from '../shared/types'
+import { buildContradictionUserPrompt, parseContradictionResponse } from '../shared/canonWorkflow'
 
 const watchers = new Map<string, FSWatcher>()
 
@@ -207,11 +213,56 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     searchLore(campaign, query)
   )
   ipcMain.handle('canon:list', (_e, campaign: string) => listCanon(campaign))
-  ipcMain.handle('canon:add', (_e, f: Omit<CanonFact, 'id'>) => addCanon(f))
+  ipcMain.handle('canon:add', (_e, f: Omit<CanonFact, 'id' | 'created_at'>) => addCanon(f))
   ipcMain.handle('canon:setStatus', (_e, id: number, status: 'confirmed' | 'proposed') => {
     setCanonStatus(id, status)
     return true
   })
+  ipcMain.handle('canon:updateText', (_e, id: number, text: string) => {
+    if (!text.trim()) return false
+    updateCanonText(id, text.trim())
+    return true
+  })
+  ipcMain.handle('canon:delete', (_e, id: number) => {
+    deleteCanon(id)
+    return true
+  })
+  ipcMain.handle('canon:merge', (_e, keepId: number, dropId: number, mergedText: string) => {
+    if (!mergedText.trim()) return false
+    mergeCanonFacts(keepId, dropId, mergedText.trim())
+    return true
+  })
+  ipcMain.handle('canon:events', (_e, factId: number) => listCanonEvents(factId))
+  // LLM contradiction check of a candidate fact against confirmed canon.
+  // Degrades gracefully (unavailable) without an API key or confirmed facts.
+  ipcMain.handle(
+    'canon:checkContradiction',
+    async (_e, campaign: string, factText: string): Promise<ContradictionResult> => {
+      const confirmed = listCanon(campaign).filter((f) => f.status === 'confirmed')
+      if (confirmed.length === 0) return { ok: true, conflicts: [] }
+      const res = await llmChat([
+        {
+          role: 'system',
+          content:
+            'Jsi přesný český kontrolor konzistence faktů fantasy kampaně. ' +
+            'Odpovídáš striktně v požadovaném formátu, bez omáčky.'
+        },
+        {
+          role: 'user',
+          content: buildContradictionUserPrompt(
+            factText,
+            confirmed.map((f) => f.fact)
+          )
+        }
+      ])
+      if (!res.ok) return { ok: false, unavailable: true, error: res.error, conflicts: [] }
+      const hits = parseContradictionResponse(res.content, confirmed.length)
+      return {
+        ok: true,
+        conflicts: hits.map((h) => ({ fact: confirmed[h.index], reason: h.reason }))
+      }
+    }
+  )
   ipcMain.handle('hooks:list', (_e, campaign: string) => listHooks(campaign))
   ipcMain.handle('hooks:add', (_e, campaign: string, pc: string, text: string) =>
     addHook(campaign, pc, text)

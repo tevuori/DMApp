@@ -69,6 +69,18 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   Start zakládá session, Konec session otevře debrief; recap prompt používá
   chronologický log a LLM výstup se parsuje do review checkboxů — canon se
   zapisuje jako proposed (`session-log`) a hooky jako open až po výběru
+- ~~canon workflow + konzistence~~ ✅ 📜 tab přepracován: editace/mazání
+  faktů inline, rozbalitelná timeline změn per fakt (navrženo/potvrzeno/
+  vráceno/upraveno/sloučeno + session, zdroj, čas — nová `canon_event`
+  tabulka), zdroj faktu jako klikací `soubor.md#anchor`/` řádek` link
+  (source_ref, plněný z manuálního přidání, LLM toolu i debriefu);
+  deduplikace — přesné duplicity se auto-přeskočí s upozorněním, podobné
+  fakty (token podobnost, diakritika-insensitive) nabídnou sloučení do
+  existujícího / přidat přesto; detekce rozporů při potvrzování přes LLM
+  ("Tento fakt odporuje potvrzenému kanonu: …" → potvrdit přesto /
+  upravit / zrušit, graceful fallback bez API klíče); debrief recap prompt
+  žádá atomické kanonické návrhy, review checkboxy jsou editovatelné,
+  zápis deduplikuje proti existujícímu kanonu
 
 ## Poznámky k LLM
 

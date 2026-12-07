@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DocMeta, DocScene, Hook, SessionRun } from '../../../shared/types'
 import { SessionLog } from './SessionLog'
 import { parseRecapDraft, serializeSessionEvents, type RecapDraft } from '../lib/sessionRecap'
+import { findSimilarFacts } from '../../../shared/canonWorkflow'
 
 interface Props {
   campaignId: string | null
@@ -257,8 +258,11 @@ export function SessionPanel({
           'Jsi český asistent DM. Z chronologického live logu session vytvoř stručný, faktický souhrn. ' +
           'Výstup musí mít přesně tyto tři markdown H2 sekce v tomto pořadí:\n' +
           '## Recap\n## Canon návrhy\n## Hooky na příště\n\n' +
-          'Recap: stručné věty/odrážky o průběhu. Canon návrhy: jen atomické trvalé fakty, které DM může potvrdit; ' +
-          'nic neprezentuj jako automaticky potvrzené. Hooky: konkrétní otevřené možnosti na příští session. ' +
+          'Recap: stručné věty/odrážky o průběhu. Canon návrhy: vytáhni VŠECHNY atomické trvalé fakty ' +
+          '(každý fakt = jedna krátká věta v kanonickém tvaru "podmět — vztah — doplněk", bez dočasných detailů ' +
+          'jako přesné počty zranění), které DM může potvrdit; nic neprezentuj jako automaticky potvrzené. ' +
+          'Fakty nijak nespojuj do souvětí — raději víc jednoduchých návrhů. ' +
+          'Hooky: konkrétní otevřené možnosti na příští session. ' +
           'Nerozporuj potvrzený kanon. Bez omáčky mimo tyto sekce.\n\n' +
           (canon ? `KANON (nerozporovat):\n${canon}\n\n` : '') +
           (docContent ? `Dokument session (kontext):\n${docContent.slice(0, 30000)}` : '')
@@ -296,16 +300,35 @@ export function SessionPanel({
 
   const writeSelectedCanon = async (): Promise<void> => {
     if (!campaignId || !parsedRecap || selectedCanon.size === 0) return
+    const existing = await window.api.listCanon(campaignId)
     let written = 0
+    let dupes = 0
+    let near = 0
     for (const index of [...selectedCanon].sort((a, b) => a - b)) {
-      const fact = parsedRecap.canon[index]
+      const fact = parsedRecap.canon[index]?.trim()
       if (!fact) continue
+      const similar = findSimilarFacts(fact, existing)
+      if (similar.some((m) => m.kind === 'exact')) {
+        dupes++
+        continue
+      }
+      if (similar.length > 0) near++
       await window.api.addCanon({
         campaign: campaignId,
         session: recapSessionName,
         fact,
         status: 'proposed',
-        source: 'session-log'
+        source: 'session-log',
+        source_ref: fileRel ?? ''
+      })
+      existing.push({
+        id: -1 - written,
+        campaign: campaignId,
+        session: recapSessionName,
+        fact,
+        status: 'proposed',
+        source: 'session-log',
+        source_ref: fileRel ?? ''
       })
       written++
     }
@@ -313,7 +336,11 @@ export function SessionPanel({
       prev ? { ...prev, canon: prev.canon.filter((_, i) => !selectedCanon.has(i)) } : prev
     )
     setSelectedCanon(new Set())
-    setDbNotice(`Zapsáno ${written} canon návrhů jako proposed.`)
+    setDbNotice(
+      `Zapsáno ${written} canon návrhů jako proposed.` +
+        (dupes ? ` ${dupes}× přeskočeno jako přesná duplicita.` : '') +
+        (near ? ` ⚠ ${near}× podobný fakt už v kanonu je — zkontroluj v 📜 tabu.` : '')
+    )
   }
 
   const writeSelectedHooks = async (): Promise<void> => {
@@ -525,13 +552,28 @@ export function SessionPanel({
                       <>
                         <h5>Canon návrhy — review před zápisem</h5>
                         {parsedRecap.canon.map((fact, i) => (
-                          <label key={`${fact}-${i}`} className="check-item recap-choice">
+                          <label key={`c-${i}`} className="check-item recap-choice">
                             <input
                               type="checkbox"
                               checked={selectedCanon.has(i)}
                               onChange={() => toggleInSet(setSelectedCanon, i)}
                             />
-                            <span>{fact}</span>
+                            <input
+                              className="recap-edit-input"
+                              value={fact}
+                              onChange={(e) =>
+                                setParsedRecap((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        canon: prev.canon.map((c, ci) =>
+                                          ci === i ? e.target.value : c
+                                        )
+                                      }
+                                    : prev
+                                )
+                              }
+                            />
                           </label>
                         ))}
                         <button
