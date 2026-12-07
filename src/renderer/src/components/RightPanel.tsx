@@ -11,8 +11,9 @@ import { LootPanel } from './LootPanel'
 import { CombatPanel } from './CombatPanel'
 import { CanonPanel } from './CanonPanel'
 import { PartyPanel } from './PartyPanel'
+import { EncounterPanel } from './EncounterPanel'
 
-type Tab = 'session' | 'combat' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'chat'
+type Tab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'chat'
 
 interface Props {
   campaignId: string | null
@@ -47,6 +48,7 @@ export function RightPanel(props: Props): React.JSX.Element {
           [
             ['session', '⏱'],
             ['combat', '⚔'],
+            ['encounter', '⚖'],
             ['dice', '🎲'],
             ['monster', '👹'],
             ['npc', '👤'],
@@ -81,6 +83,14 @@ export function RightPanel(props: Props): React.JSX.Element {
             docMeta={props.docMeta}
             docContent={props.docContent}
             onRoll={props.onRoll}
+          />
+        )}
+        {tab === 'encounter' && (
+          <EncounterPanel
+            campaignId={props.campaignId}
+            fileRel={props.fileRel}
+            docMeta={props.docMeta}
+            docContent={props.docContent}
           />
         )}
         {tab === 'dice' && (

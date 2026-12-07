@@ -113,6 +113,17 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   pre/code/a/ChatMacro; LLM `search_lore` tool používá FTS index → modelu
   se posílají jen relevantní řádky s kontextem, ne celé dokumenty
 
+- ~~encounter builder/balancer~~ ✅ ⚖ tab: D&D 5e difficulty math
+  (XP prahy per level, encounter multiplikátory, easy/medium/hard/deadly
+  bandy — `lib/difficulty.ts` + 32 testů), XP z AideDD `Challenge` extra,
+  per-scéna analýza encounter tabulek s českými doporučeními ("uber 2
+  enemy", "přidej miniony", "deadly — zvaž předělat"), varianty
+  lehká/standard/deadly (greedy škálování počtů) s 📋 kopírováním md řádků
+  i ⚔ vytvořením combatu, one-click combat tracker pro scénu (reuses
+  combatImport → setup combat v DB, ⚔ tab ho nabere), party profil
+  (jméno+level) v SQLite za čistým `getPartySnapshot()` IPC — později
+  nahraditelné plnou správou PC
+
 ## Poznámky k LLM
 
 - opencode free chat modely vrací HTTP 403 mimo OpenCode klienta — pro appku

@@ -109,6 +109,14 @@ const api = {
   listAssets: (campaign: string) => ipcRenderer.invoke('assets:list', campaign),
   listGallery: (campaign: string) => ipcRenderer.invoke('gallery:list', campaign),
   monsterToMarkdown: (m: MonsterStatblock) => ipcRenderer.invoke('monster:toMarkdown', m),
+  listParty: async (campaign: string): Promise<{ id: number; name: string; level: number }[]> =>
+    ((await ipcRenderer.invoke('party:list', campaign)) as PlayerCharacter[]).map((p) => ({
+      id: p.id,
+      name: p.name,
+      level: p.level
+    })),
+  saveParty: (campaign: string, members: { name: string; level: number }[]) =>
+    ipcRenderer.invoke('party:save', campaign, members),
   loadActiveCombat: (campaign: string, fileRel: string): Promise<CombatState | null> =>
     ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
   getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>

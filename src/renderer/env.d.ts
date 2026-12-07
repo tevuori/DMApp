@@ -21,6 +21,8 @@ import type {
   LoreHit,
   MonsterStatblock,
   NpcRelation,
+  PartyMember,
+  PartySnapshot,
   SessionEvent,
   ManualSessionEventKind,
   SessionRun,
@@ -111,6 +113,9 @@ export interface DmApi {
   listAssets(campaign: string): Promise<AssetScan>
   listGallery(campaign: string): Promise<GalleryScan>
   monsterToMarkdown(m: MonsterStatblock): Promise<string>
+  listParty(campaign: string): Promise<PartyMember[]>
+  saveParty(campaign: string, members: { name: string; level: number }[]): Promise<boolean>
+  getPartySnapshot(campaign: string): Promise<PartySnapshot>
   loadActiveCombat(campaign: string, fileRel: string): Promise<CombatState | null>
   getCombatEvents(combatId: string, limit?: number): Promise<CombatEvent[]>
   commitCombat(commit: CombatCommit): Promise<boolean>
@@ -153,7 +158,6 @@ export interface DmApi {
   ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
   deletePcItem(id: number): Promise<boolean>
   setPcItemAttuned(id: number, attuned: boolean): Promise<boolean>
-  getPartySnapshot(campaign: string): Promise<PartySnapshot>
 }
 
 declare global {

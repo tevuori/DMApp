@@ -18,6 +18,7 @@ import type {
   PartySnapshot,
   PcItem,
   PlayerCharacter,
+  PartyMember,
   SessionEvent,
   SessionEventKind,
   SessionRun
@@ -1161,4 +1162,41 @@ export function getPartySnapshot(campaign: string): PartySnapshot {
     .prepare('SELECT level FROM pc WHERE campaign = ?')
     .all(campaign) as { level: number }[]).map((r) => r.level)
   return computePartySnapshot(levels)
+}
+
+// ---- encounter-builder party adapters backed by the real pc table ----
+
+/** lightweight roster view (id/name/level) for the encounter builder UI */
+export function listParty(campaign: string): PartyMember[] {
+  return getDb()
+    .prepare('SELECT id, name, level FROM pc WHERE campaign = ? ORDER BY id')
+    .all(campaign) as PartyMember[]
+}
+
+/**
+ * Replace the roster from the encounter builder's quick editor: updates levels
+ * by name, inserts missing minimal PCs and removes PCs absent from the list.
+ * Full PC management lives in the party tab — this only syncs name+level.
+ */
+export function saveParty(campaign: string, members: { name: string; level: number }[]): void {
+  const clean = members
+    .map((m) => ({ name: m.name.trim(), level: Math.min(20, Math.max(1, Math.round(m.level) || 1)) }))
+    .filter((m) => m.name)
+  getDb().transaction(() => {
+    const existing = getDb().prepare('SELECT id, name FROM pc WHERE campaign = ?').all(campaign) as {
+      id: number
+      name: string
+    }[]
+    const keep = new Set(clean.map((m) => m.name.toLowerCase()))
+    for (const row of existing) {
+      if (!keep.has(row.name.toLowerCase())) {
+        getDb().prepare('DELETE FROM pc WHERE id = ?').run(row.id)
+      }
+    }
+    const upsert = getDb().prepare(
+      `INSERT INTO pc (campaign, name, level) VALUES (?, ?, ?)
+       ON CONFLICT(campaign, name) DO UPDATE SET level = excluded.level`
+    )
+    for (const m of clean) upsert.run(campaign, m.name, m.level)
+  })()
 }
