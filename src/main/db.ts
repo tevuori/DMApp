@@ -9,6 +9,8 @@ import type {
   CombatEvent,
   CombatState,
   DbEntity,
+  EncounterPreset,
+  EncounterPresetEntry,
   DbNpc,
   EntityAlias,
   EntityWithAliases,
@@ -165,6 +167,19 @@ export function getDb(): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS combat_lookup ON combat(campaign, file_rel, status, updated_at);
     CREATE INDEX IF NOT EXISTS combat_event_lookup ON combat_event(combat_id, id);
+    CREATE TABLE IF NOT EXISTS encounter_preset (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      file_rel TEXT NOT NULL DEFAULT '',
+      section_anchor TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL COLLATE NOCASE,
+      entries_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(campaign, file_rel, section_anchor, name)
+    );
+    CREATE INDEX IF NOT EXISTS encounter_preset_lookup
+      ON encounter_preset(campaign, file_rel, section_anchor, updated_at);
     CREATE TABLE IF NOT EXISTS session_run (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -985,6 +1000,132 @@ export function listMonsters(): { slug: string; name: string; fetched_at: string
   return getDb()
     .prepare('SELECT slug, name, fetched_at FROM monster ORDER BY name')
     .all() as { slug: string; name: string; fetched_at: string }[]
+}
+
+// ---- encounter planner presets ----
+
+interface EncounterPresetRow {
+  id: number
+  campaign: string
+  file_rel: string
+  section_anchor: string
+  name: string
+  entries_json: string
+  created_at: string
+  updated_at: string
+}
+
+function cleanPresetEntries(entries: unknown): EncounterPresetEntry[] {
+  if (!Array.isArray(entries)) return []
+  const merged = new Map<string, EncounterPresetEntry>()
+  for (const raw of entries) {
+    if (!raw || typeof raw !== 'object') continue
+    const e = raw as Partial<EncounterPresetEntry>
+    const name = typeof e.name === 'string' ? e.name.trim() : ''
+    if (!name) continue
+    const count = Math.max(0, Math.min(999, Math.floor(Number(e.count) || 0)))
+    const key = name.toLowerCase()
+    const prev = merged.get(key)
+    if (prev) {
+      prev.count = Math.min(999, prev.count + count)
+      if (!prev.slug && typeof e.slug === 'string' && e.slug) prev.slug = e.slug
+      if (!prev.statblockAnchor && typeof e.statblockAnchor === 'string' && e.statblockAnchor) {
+        prev.statblockAnchor = e.statblockAnchor
+      }
+      if (!prev.anchor && typeof e.anchor === 'string' && e.anchor) prev.anchor = e.anchor
+      continue
+    }
+    merged.set(key, {
+      name,
+      count,
+      ...(typeof e.slug === 'string' && e.slug ? { slug: e.slug } : {}),
+      ...(typeof e.statblockAnchor === 'string' && e.statblockAnchor
+        ? { statblockAnchor: e.statblockAnchor }
+        : {}),
+      ...(typeof e.anchor === 'string' && e.anchor ? { anchor: e.anchor } : {})
+    })
+  }
+  return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name, 'cs'))
+}
+
+function encounterPresetFromRow(row: EncounterPresetRow): EncounterPreset {
+  let entries: EncounterPresetEntry[] = []
+  try {
+    entries = cleanPresetEntries(JSON.parse(row.entries_json))
+  } catch {
+    entries = []
+  }
+  return {
+    id: row.id,
+    campaign: row.campaign,
+    fileRel: row.file_rel,
+    sectionAnchor: row.section_anchor,
+    name: row.name,
+    entries,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
+export function listEncounterPresets(
+  campaign: string,
+  fileRel?: string,
+  sectionAnchor?: string
+): EncounterPreset[] {
+  const where = ['campaign = ?']
+  const args: string[] = [campaign]
+  if (fileRel !== undefined) {
+    where.push('file_rel = ?')
+    args.push(fileRel)
+  }
+  if (sectionAnchor !== undefined) {
+    where.push('section_anchor = ?')
+    args.push(sectionAnchor)
+  }
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM encounter_preset WHERE ${where.join(' AND ')}
+       ORDER BY updated_at DESC, name COLLATE NOCASE`
+    )
+    .all(...args) as EncounterPresetRow[]
+  return rows.map(encounterPresetFromRow)
+}
+
+/** insert or replace a named composition preset; returns its stable row id */
+export function saveEncounterPreset(preset: {
+  campaign: string
+  fileRel: string
+  sectionAnchor: string
+  name: string
+  entries: EncounterPresetEntry[]
+}): number {
+  const name = preset.name.trim()
+  if (!preset.campaign.trim()) throw new Error('Encounter preset musí mít kampaň.')
+  if (!name) throw new Error('Encounter preset musí mít název.')
+  const entries = cleanPresetEntries(preset.entries).filter((e) => e.count > 0)
+  if (!entries.length) throw new Error('Encounter preset musí obsahovat aspoň jedno monstrum.')
+  getDb()
+    .prepare(
+      `INSERT INTO encounter_preset
+        (campaign, file_rel, section_anchor, name, entries_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(campaign, file_rel, section_anchor, name) DO UPDATE SET
+        entries_json = excluded.entries_json,
+        updated_at = datetime('now')`
+    )
+    .run(preset.campaign, preset.fileRel, preset.sectionAnchor, name, JSON.stringify(entries))
+  const row = getDb()
+    .prepare(
+      `SELECT id FROM encounter_preset
+       WHERE campaign = ? AND file_rel = ? AND section_anchor = ? AND name = ?`
+    )
+    .get(preset.campaign, preset.fileRel, preset.sectionAnchor, name) as { id: number } | undefined
+  if (!row) throw new Error('Encounter preset se nepodařilo uložit.')
+  return row.id
+}
+
+export function deleteEncounterPreset(id: number): void {
+  getDb().prepare('DELETE FROM encounter_preset WHERE id = ?').run(id)
 }
 
 // ---- combat tracker persistence ----

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { combatantsFromMonster, parseGeneratedStatblock } from './combatImport'
+import { xpFromStatblock } from './difficulty'
 
 const GENERATED = `## Skeleton — AideDD 2014
 
 AC 13, HP 13 (2d8+4), rychlost 30 ft. STR 10 (+0), DEX 14 (+2), CON 15 (+2), INT 6 (-2), WIS 8 (-1), CHA 5 (-3).
+**Challenge:** 1/4 (50 XP)
 
 <ChatMacro message="Skeleton — iniciativa [1d20+2]">Iniciativa Skeleton</ChatMacro>
 
@@ -27,6 +29,8 @@ describe('parseGeneratedStatblock', () => {
     expect(parsed?.hp).toBe(13)
     expect(parsed?.hpFormula).toBe('2d8+4')
     expect(parsed?.abilities.dex?.mod).toBe(2)
+    expect(parsed?.extras).toContainEqual({ label: 'Challenge', value: '1/4 (50 XP)' })
+    expect(xpFromStatblock(parsed)).toBe(50)
 
     const actions = parsed?.sections.find((s) => s.title === 'Actions')
     const shortsword = actions?.items.find((i) => i.name === 'Shortsword')

@@ -135,6 +135,15 @@ describe('analyzeEncounter', () => {
     expect(a.countedMonsters).toBe(2)
     expect(a.monsterCount).toBe(4)
   })
+  it('recalculates immediately when a monster count changes', () => {
+    const party = [1, 1, 1, 1]
+    const fewer = analyzeEncounter([goblins(2)], party)
+    const more = analyzeEncounter([{ ...goblins(2), count: 4 }], party)
+    expect(fewer.adjustedXp).toBe(150)
+    expect(fewer.band).toBe('easy')
+    expect(more.adjustedXp).toBe(400)
+    expect(more.band).toBe('deadly')
+  })
 })
 
 describe('removalsToReach / additionsToReach', () => {
