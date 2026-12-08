@@ -20,6 +20,7 @@ import {
   addRelation,
   deleteDiceMacro,
   deleteEntity,
+  deleteEncounterPreset,
   deleteLoot,
   deleteNpc,
   deleteRelation,
@@ -30,6 +31,7 @@ import {
   listAliases,
   listCanon,
   listDiceMacros,
+  listEncounterPresets,
   listEntities,
   listHooks,
   listLoot,
@@ -46,6 +48,7 @@ import {
   listRecentSessions,
   listSessionEvents,
   recordRoll,
+  saveEncounterPreset,
   saveMonster,
   saveSessionUiState,
   setCanonStatus,
@@ -85,6 +88,7 @@ import type {
   ContradictionResult,
   DbEntity,
   DbNpc,
+  EncounterPresetEntry,
   LootItem,
   ManualSessionEventKind,
   PlayerCharacter
@@ -430,6 +434,32 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   )
   ipcMain.handle('party:save', (_e, campaign: string, members: { name: string; level: number }[]) => {
     saveParty(campaign, members)
+    return true
+  })
+  ipcMain.handle('encounter:listPresets', (_e, campaign: string, fileRel?: string, sectionAnchor?: string) =>
+    listEncounterPresets(campaign, fileRel, sectionAnchor)
+  )
+  ipcMain.handle(
+    'encounter:savePreset',
+    (
+      _e,
+      preset: {
+        campaign: string
+        fileRel: string
+        sectionAnchor: string
+        name: string
+        entries: EncounterPresetEntry[]
+      }
+    ) => {
+      try {
+        return { ok: true, id: saveEncounterPreset(preset) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+  ipcMain.handle('encounter:deletePreset', (_e, id: number) => {
+    deleteEncounterPreset(id)
     return true
   })
   ipcMain.handle('combat:loadActive', (_e, campaign: string, fileRel: string) =>

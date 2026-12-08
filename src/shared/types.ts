@@ -403,6 +403,32 @@ export interface MonsterSection {
   items: MonsterSectionItem[]
 }
 
+// ---- encounter planner presets ----
+
+/** one monster row stored in an encounter preset */
+export interface EncounterPresetEntry {
+  name: string
+  count: number
+  /** AideDD slug when the document reference had one */
+  slug?: string
+  /** statblock heading anchor when available */
+  statblockAnchor?: string
+  /** monster reference heading anchor when available */
+  anchor?: string
+}
+
+/** saved monster-count composition for one encounter table/scene */
+export interface EncounterPreset {
+  id: number
+  campaign: string
+  fileRel: string
+  sectionAnchor: string
+  name: string
+  entries: EncounterPresetEntry[]
+  createdAt: string
+  updatedAt: string
+}
+
 // ---- combat tracker ----
 
 export type CombatStatus = 'setup' | 'active' | 'finished'

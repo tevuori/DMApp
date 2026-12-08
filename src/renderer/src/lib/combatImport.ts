@@ -84,6 +84,12 @@ export function parseGeneratedStatblock(md: string, fallbackName = 'Monster'): M
     abilities.dex = { score: 10 + dexMod * 2, mod: dexMod }
   }
 
+  const extras: MonsterStatblock['extras'] = []
+  for (const line of md.split('\n')) {
+    const ex = line.match(/^\*\*([^*]+?):\*\*\s*(.+?)\s*$/)
+    if (ex) extras.push({ label: ex[1].trim(), value: ex[2].trim() })
+  }
+
   const sections: MonsterSection[] = []
   const secRe = /^###\s+(.+)\s*$/gim
   const heads: { title: string; index: number; end: number }[] = []
@@ -158,7 +164,7 @@ export function parseGeneratedStatblock(md: string, fallbackName = 'Monster'): M
     hpFormula: firstStat[3]?.replace(/\s+/g, '') ?? '',
     speed: firstStat[4].trim(),
     abilities,
-    extras: [],
+    extras,
     sections,
     description: '',
     sourceUrl: ''

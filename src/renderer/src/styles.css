@@ -1195,6 +1195,8 @@ button.danger:hover { background: #4d2824; }
 /* encounter builder */
 .encounter-card { border: 1px solid var(--border, #444); border-radius: 6px; padding: 8px; margin-bottom: 10px; }
 .enc-entry { margin-right: 8px; font-size: 0.9em; }
+.enc-count-input { width: 52px; padding: 1px 4px; margin-right: 2px; font-size: 0.9em; }
+.enc-reset { padding: 1px 6px; font-size: 0.82em; }
 .enc-difficulty { margin: 6px 0; }
 .enc-band-trivial strong { color: #888; }
 .enc-band-easy strong { color: #6f6; }
@@ -1202,6 +1204,13 @@ button.danger:hover { background: #4d2824; }
 .enc-band-hard strong { color: #fc6; }
 .enc-band-deadly strong { color: #f66; }
 .enc-recs { margin: 4px 0; padding-left: 18px; }
+.enc-presets { border-top: 1px solid var(--border, #444); margin-top: 5px; padding-top: 5px; }
+.enc-preset-save { display: flex; gap: 5px; align-items: center; margin-bottom: 4px; }
+.enc-preset-save input { flex: 1; min-width: 0; font-size: 0.85em; }
+.enc-preset-save button { white-space: nowrap; font-size: 0.82em; }
+.enc-preset-row { display: flex; align-items: center; gap: 5px; padding: 1px 0; }
+.enc-preset-load { max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.enc-preset-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .enc-variant { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 2px 0; font-size: 0.88em; }
 .enc-variant-label { flex: 1; }
 .enc-variant-actions button { padding: 1px 5px; }

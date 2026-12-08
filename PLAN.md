@@ -124,14 +124,16 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
 
 - ~~encounter builder/balancer~~ ✅ ⚖ tab: D&D 5e difficulty math
   (XP prahy per level, encounter multiplikátory, easy/medium/hard/deadly
-  bandy — `lib/difficulty.ts` + 32 testů), XP z AideDD `Challenge` extra,
-  per-scéna analýza encounter tabulek s českými doporučeními ("uber 2
-  enemy", "přidej miniony", "deadly — zvaž předělat"), varianty
-  lehká/standard/deadly (greedy škálování počtů) s 📋 kopírováním md řádků
-  i ⚔ vytvořením combatu, one-click combat tracker pro scénu (reuses
-  combatImport → setup combat v DB, ⚔ tab ho nabere), party profil
-  (jméno+level) v SQLite za čistým `getPartySnapshot()` IPC — později
-  nahraditelné plnou správou PC
+  bandy — `lib/difficulty.ts` + testy), XP z AideDD `Challenge` extra
+  včetně offline generated statblocků v dokumentu, per-scéna analýza
+  encounter tabulek s českými doporučeními ("uber 2 enemy", "přidej
+  miniony", "deadly — zvaž předělat"), ruční úprava počtů monster
+  s okamžitým přepočtem bandu/variant, persistentní encounter presety
+  v SQLite (uložit/načíst/smazat, reuse i přes scény včetně preset-only
+  monster), varianty lehká/standard/deadly (greedy škálování počtů)
+  s 📋 kopírováním md řádků i ⚔ vytvořením combatu, one-click combat
+  tracker pro scénu (reuses combatImport → setup combat v DB, ⚔ tab ho
+  nabere), party profil v SQLite za čistým `getPartySnapshot()` IPC
 - ~~M8 menší rychlá vylepšení~~ ✅ Ctrl+K command palette (fuzzy soubory,
   scény, NPC, monstra, akce i hody včetně vlastních maker, česky,
   klávesové ↑↓/Enter); split editor

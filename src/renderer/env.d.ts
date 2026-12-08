@@ -18,6 +18,8 @@ import type {
   EntityAlias,
   EntityWithAliases,
   DiceMacro,
+  EncounterPreset,
+  EncounterPresetEntry,
   Hook,
   LootItem,
   LoreHit,
@@ -126,6 +128,19 @@ export interface DmApi {
   listParty(campaign: string): Promise<PartyMember[]>
   saveParty(campaign: string, members: { name: string; level: number }[]): Promise<boolean>
   getPartySnapshot(campaign: string): Promise<PartySnapshot>
+  listEncounterPresets(
+    campaign: string,
+    fileRel?: string,
+    sectionAnchor?: string
+  ): Promise<EncounterPreset[]>
+  saveEncounterPreset(preset: {
+    campaign: string
+    fileRel: string
+    sectionAnchor: string
+    name: string
+    entries: EncounterPresetEntry[]
+  }): Promise<{ ok: true; id: number } | { ok: false; error: string }>
+  deleteEncounterPreset(id: number): Promise<boolean>
   loadActiveCombat(campaign: string, fileRel: string): Promise<CombatState | null>
   getCombatEvents(combatId: string, limit?: number): Promise<CombatEvent[]>
   commitCombat(commit: CombatCommit): Promise<boolean>

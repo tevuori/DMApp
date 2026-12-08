@@ -11,6 +11,8 @@ import type {
   DbEntity,
   DbNpc,
   DiceMacro,
+  EncounterPreset,
+  EncounterPresetEntry,
   Hook,
   LootItem,
   MonsterStatblock,
@@ -131,6 +133,22 @@ const api = {
     })),
   saveParty: (campaign: string, members: { name: string; level: number }[]) =>
     ipcRenderer.invoke('party:save', campaign, members),
+  listEncounterPresets: (
+    campaign: string,
+    fileRel?: string,
+    sectionAnchor?: string
+  ): Promise<EncounterPreset[]> =>
+    ipcRenderer.invoke('encounter:listPresets', campaign, fileRel, sectionAnchor),
+  saveEncounterPreset: (preset: {
+    campaign: string
+    fileRel: string
+    sectionAnchor: string
+    name: string
+    entries: EncounterPresetEntry[]
+  }): Promise<{ ok: true; id: number } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('encounter:savePreset', preset),
+  deleteEncounterPreset: (id: number): Promise<boolean> =>
+    ipcRenderer.invoke('encounter:deletePreset', id),
   loadActiveCombat: (campaign: string, fileRel: string): Promise<CombatState | null> =>
     ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
   getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>
