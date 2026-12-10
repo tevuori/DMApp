@@ -597,6 +597,25 @@ export interface MonsterStatblock {
 export type TranscriptSource = 'mic' | 'sys'
 
 /** one decoded speech segment from the STT sidecar */
+/** quick-action kinds the AI assistant can generate on demand (phase 2) */
+export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice'
+
+export type AssistantHintStatus = 'new' | 'accepted' | 'dismissed'
+
+export interface AssistantHint {
+  id: number
+  session_id: number | null
+  campaign: string
+  kind: AssistantHintKind
+  /** optional free-text refinement the DM typed along the quick action */
+  prompt_hint: string
+  content: string
+  /** JSON array of human-readable tool action logs from the generating agent run */
+  actions: string
+  status: AssistantHintStatus
+  created_at: string
+}
+
 export interface TranscriptSegment {
   id: number
   session_id: number | null

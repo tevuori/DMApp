@@ -24,6 +24,10 @@ import type {
   AiWriteOperation,
   AssistantStatus,
   TranscriptSegment
+,
+  AssistantHint,
+  AssistantHintKind,
+  AssistantHintStatus
 } from '../shared/types'
 
 const api = {
@@ -247,6 +251,28 @@ const api = {
     const handler = (_e: unknown, status: AssistantStatus): void => cb(status)
     ipcRenderer.on('assistant:status', handler)
     return () => ipcRenderer.removeListener('assistant:status', handler)
+  },
+  // --- AI assistant hints (phase 2) ---
+  assistantHint: (
+    campaignId: string,
+    fileRel: string | null,
+    kind: AssistantHintKind,
+    promptHint?: string
+  ): Promise<{ ok: boolean; error?: string; busy?: boolean }> =>
+    ipcRenderer.invoke('assistant:hint', campaignId, fileRel, kind, promptHint),
+  assistantHints: (campaignId: string): Promise<AssistantHint[]> =>
+    ipcRenderer.invoke('assistant:hints', campaignId),
+  assistantHintStatus: (id: number, status: AssistantHintStatus): Promise<boolean> =>
+    ipcRenderer.invoke('assistant:hintStatus', id, status),
+  onAssistantHint: (cb: (hint: AssistantHint) => void) => {
+    const handler = (_e: unknown, hint: AssistantHint): void => cb(hint)
+    ipcRenderer.on('assistant:hintNew', handler)
+    return () => ipcRenderer.removeListener('assistant:hintNew', handler)
+  },
+  onAssistantHintBusy: (cb: (busy: boolean) => void) => {
+    const handler = (_e: unknown, busy: boolean): void => cb(busy)
+    ipcRenderer.on('assistant:hintBusy', handler)
+    return () => ipcRenderer.removeListener('assistant:hintBusy', handler)
   }
 }
 

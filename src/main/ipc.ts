@@ -76,9 +76,14 @@ import {
   setPcItemAttuned,
   updatePc,
   saveParty
+,
+  listAssistantHints
+,
+  setAssistantHintStatus
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant } from './assistant/sidecar'
+import { generateHint } from './assistant/brain'
 import { scanAssets } from './assets'
 import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
 import { requestAiApproval, resolveAiApproval } from './aiApproval'
@@ -94,6 +99,9 @@ import type {
   LootItem,
   ManualSessionEventKind,
   PlayerCharacter
+,
+  AssistantHintKind,
+  AssistantHintStatus
 } from '../shared/types'
 import { buildContradictionUserPrompt, parseContradictionResponse } from '../shared/canonWorkflow'
 
@@ -671,4 +679,22 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     (_e, campaignId: string, opts?: { sessionId?: number; limit?: number; sinceId?: number }) =>
       listTranscriptSegments(campaignId, opts)
   )
+
+  // --- AI assistant hints (phase 2: on-demand quick actions) ---
+  ipcMain.handle(
+    'assistant:hint',
+    async (_e, campaignId: string, fileRel: string | null, kind: AssistantHintKind, promptHint?: string) => {
+      if (!campaignId) return { ok: false, error: 'chybí kampaň' }
+      const res = await generateHint(campaignId, fileRel, kind, promptHint, getWindow)
+      // push the fresh hint so every open panel updates even when the hotkey
+      // triggered generation from outside the assistant tab
+      if (res.ok && res.hint) getWindow()?.webContents.send('assistant:hintNew', res.hint)
+      return { ok: res.ok, error: res.error, busy: res.busy }
+    }
+  )
+  ipcMain.handle('assistant:hints', (_e, campaignId: string) => listAssistantHints(campaignId))
+  ipcMain.handle('assistant:hintStatus', (_e, id: number, status: AssistantHintStatus) => {
+    setAssistantHintStatus(id, status)
+    return true
+  })
 }

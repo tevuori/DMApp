@@ -38,6 +38,10 @@ import type {
   AiWritePreview,
   AssistantStatus,
   TranscriptSegment
+,
+  AssistantHint,
+  AssistantHintKind,
+  AssistantHintStatus
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -220,6 +224,16 @@ export interface DmApi {
     cb: (seg: { id: number; source: 'mic' | 'sys'; t0: number; t1: number; text: string; wall: string }) => void
   ): () => void
   onAssistantStatus(cb: (status: AssistantStatus) => void): () => void
+  assistantHint(
+    campaignId: string,
+    fileRel: string | null,
+    kind: AssistantHintKind,
+    promptHint?: string
+  ): Promise<{ ok: boolean; error?: string; busy?: boolean }>
+  assistantHints(campaignId: string): Promise<AssistantHint[]>
+  assistantHintStatus(id: number, status: AssistantHintStatus): Promise<boolean>
+  onAssistantHint(cb: (hint: AssistantHint) => void): () => void
+  onAssistantHintBusy(cb: (busy: boolean) => void): () => void
 }
 
 declare global {

@@ -26,7 +26,7 @@ import type {
   SessionEventKind,
   SessionRun,
   SessionUiState,
-  TranscriptSegment
+  AssistantHint, AssistantHintStatus, TranscriptSegment
 } from '../shared/types'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
 
@@ -227,6 +227,19 @@ export function getDb(): Database.Database {
       ON transcript_segment(session_id, id);
     CREATE INDEX IF NOT EXISTS transcript_segment_campaign_idx
       ON transcript_segment(campaign, id);
+    CREATE TABLE IF NOT EXISTS assistant_hint (
+      id INTEGER PRIMARY KEY,
+      session_id INTEGER REFERENCES session_run(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      prompt_hint TEXT DEFAULT '',
+      content TEXT NOT NULL,
+      actions TEXT DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','accepted','dismissed')),
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS assistant_hint_campaign_idx
+      ON assistant_hint(campaign, id);
     CREATE TABLE IF NOT EXISTS pc (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -628,6 +641,53 @@ export function listTranscriptSegments(
   return (getDb()
     .prepare('SELECT * FROM transcript_segment WHERE campaign = ? ORDER BY id DESC LIMIT ?')
     .all(campaign, limit) as TranscriptSegment[]).reverse()
+}
+
+// ---- assistant hints (phase 2: on-demand quick actions) ----
+
+export function insertAssistantHint(hint: {
+  session_id: number | null
+  campaign: string
+  kind: string
+  prompt_hint?: string
+  content: string
+  actions?: string[]
+}): number {
+  return getDb()
+    .prepare(
+      'INSERT INTO assistant_hint (session_id, campaign, kind, prompt_hint, content, actions) VALUES (?,?,?,?,?,?)'
+    )
+    .run(
+      hint.session_id,
+      hint.campaign,
+      hint.kind,
+      hint.prompt_hint ?? '',
+      hint.content,
+      JSON.stringify(hint.actions ?? [])
+    ).lastInsertRowid as number
+}
+
+export function listAssistantHints(
+  campaign: string,
+  opts: { limit?: number; includeDismissed?: boolean } = {}
+): AssistantHint[] {
+  const limit = opts.limit ?? 50
+  const where = opts.includeDismissed
+    ? 'campaign = ?'
+    : "campaign = ? AND status != 'dismissed'"
+  return (getDb()
+    .prepare(`SELECT * FROM assistant_hint WHERE ${where} ORDER BY id DESC LIMIT ?`)
+    .all(campaign, limit) as AssistantHint[]).reverse()
+}
+
+export function setAssistantHintStatus(id: number, status: AssistantHintStatus): void {
+  getDb().prepare('UPDATE assistant_hint SET status = ? WHERE id = ?').run(status, id)
+}
+
+export function getAssistantHint(id: number): AssistantHint | null {
+  return (
+    (getDb().prepare('SELECT * FROM assistant_hint WHERE id = ?').get(id) as AssistantHint) ?? null
+  )
 }
 
 function insertActiveSessionEvent(

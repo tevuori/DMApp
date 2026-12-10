@@ -368,11 +368,19 @@ export default function App(): React.JSX.Element {
       } else if (key === 's') {
         e.preventDefault()
         setHideSpoilers((v) => !v)
+      } else if (key === 'a') {
+        // „porad mi teď" — AI assistant advice hint from anywhere; opens the tab
+        // so the result is visible even if generation was hotkey-triggered
+        e.preventDefault()
+        if (campaignId) {
+          setRightTab('assistant')
+          void window.api.assistantHint(campaignId, file?.rel ?? null, 'advice')
+        }
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [quickRoll, goNextScene, focusSessionNote, shortcutsOpen, paletteOpen])
+  }, [quickRoll, goNextScene, focusSessionNote, shortcutsOpen, paletteOpen, campaignId, file])
 
   // Lazy Ctrl+K index: parse campaign markdown once per app run and extract
   // scenes/NPC/monster names with the same parser as the document view.

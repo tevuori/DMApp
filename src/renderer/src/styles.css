@@ -2592,3 +2592,67 @@ button.assistant-src {
   min-height: 0;
 }
 button.assistant-src:hover { background: var(--bg-hover); }
+
+/* --- assistant quick actions + hint cards (phase 2) --- */
+.assistant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.assistant-action {
+  font-size: 12px;
+  padding: 3px 9px;
+  min-height: 0;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.assistant-action:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--accent); }
+.assistant-action:disabled { opacity: 0.5; cursor: default; }
+.assistant-thinking { font-size: 12px; font-style: italic; }
+.assistant-notice { font-size: 12px; margin: 0; color: var(--accent); }
+.assistant-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 45%;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+.assistant-hint {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  padding: 8px 10px;
+}
+.assistant-hint-accepted { opacity: 0.75; border-color: var(--border); }
+.assistant-hint-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.assistant-hint-kind { font-size: 12px; font-weight: 600; }
+.assistant-hint-time { font-size: 11px; }
+.assistant-hint-btns {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+.assistant-hint-btns button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 5px;
+  min-height: 0;
+  border-radius: 4px;
+  opacity: 0.7;
+}
+.assistant-hint-btns button:hover:not(:disabled) { opacity: 1; background: var(--bg-hover); }
+.assistant-hint-btns button:disabled { opacity: 0.3; cursor: default; }
+.assistant-hint-body { font-size: 13px; line-height: 1.5; }
+.assistant-hint-body p:first-child { margin-top: 0; }
+.assistant-hint-body p:last-child { margin-bottom: 0; }

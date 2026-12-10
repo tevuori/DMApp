@@ -1,14 +1,36 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AssistantStatus, TranscriptSegment } from '../../../shared/types'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import type { AssistantHint, AssistantHintKind, AssistantStatus, TranscriptSegment } from '../../../shared/types'
 
 interface Props {
   campaignId: string | null
+  fileRel: string | null
+}
+
+const QUICK_ACTIONS: { kind: AssistantHintKind; icon: string; label: string; title: string }[] = [
+  { kind: 'readaloud', icon: '📖', label: 'Read-aloud', title: 'Návrh read-aloud textu pro aktuální situaci' },
+  { kind: 'enemies', icon: '👹', label: 'Enemáci', title: 'Kompozice nepřátel pro improvizované střetnutí' },
+  { kind: 'npc', icon: '🧑', label: 'NPC', title: 'Quicksheet NPC vhodného do situace' },
+  { kind: 'recap', icon: '❓', label: 'Rekap', title: 'Co se poslední minuty dělo + otevřená vlákna' },
+  { kind: 'advice', icon: '💡', label: 'Porad mi', title: 'Rychlá rada co teď (Ctrl+Shift+A)' }
+]
+
+const HINT_LABEL: Record<string, string> = {
+  readaloud: '📖 Read-aloud',
+  enemies: '👹 Enemáci',
+  npc: '🧑 NPC quicksheet',
+  recap: '❓ Rekapitulace',
+  advice: '💡 Rada'
 }
 
 type LiveSegment = Pick<TranscriptSegment, 'id' | 'source' | 't0' | 't1' | 'text' | 'wall'>
 
 function fmtWall(wall: string, fallbackTs?: string): string {
-  const d = new Date(wall || fallbackTs || '')
+  let raw = wall || fallbackTs || ''
+  // sqlite datetime('now') is "YYYY-MM-DD HH:MM:SS" UTC — not parseable as ISO everywhere
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(raw)) raw = raw.replace(' ', 'T') + 'Z'
+  const d = new Date(raw)
   if (Number.isNaN(d.getTime())) return '--:--'
   return d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
@@ -21,11 +43,14 @@ const STATE_LABEL: Record<AssistantStatus['state'], string> = {
 }
 
 /** panel 🎙 AI ucho — živý transcript z mic/systémového zvuku (jen pro DM) */
-export function AssistantPanel({ campaignId }: Props): React.JSX.Element {
+export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Element {
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [segments, setSegments] = useState<LiveSegment[]>([])
   const [busy, setBusy] = useState(false)
   const [follow, setFollow] = useState(true)
+  const [hints, setHints] = useState<AssistantHint[]>([])
+  const [hintBusy, setHintBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const feedRef = useRef<HTMLDivElement>(null)
 
   // initial status + history
@@ -36,6 +61,7 @@ export function AssistantPanel({ campaignId }: Props): React.JSX.Element {
     window.api
       .assistantSegments(campaignId, { limit: 200 })
       .then((rows) => setSegments(rows.map((r) => ({ id: r.id, source: r.source, t0: r.t0, t1: r.t1, text: r.text, wall: r.wall || r.ts }))))
+    window.api.assistantHints(campaignId).then(setHints)
   }, [campaignId])
 
   // live push events
@@ -48,9 +74,17 @@ export function AssistantPanel({ campaignId }: Props): React.JSX.Element {
       })
     })
     const offStatus = window.api.onAssistantStatus(setStatus)
+    const offHint = window.api.onAssistantHint((hint) => {
+      setHints((prev) => (prev.some((h) => h.id === hint.id) ? prev : [...prev, hint]))
+    })
+    // single source of truth for the busy indicator — covers hotkey-triggered
+    // generations as well as panel button clicks
+    const offBusy = window.api.onAssistantHintBusy(setHintBusy)
     return () => {
       offSeg()
       offStatus()
+      offHint()
+      offBusy()
     }
   }, [])
 
@@ -107,7 +141,46 @@ export function AssistantPanel({ campaignId }: Props): React.JSX.Element {
     }
   }
 
+  const requestHint = async (kind: AssistantHintKind): Promise<void> => {
+    if (!campaignId || hintBusy) return
+    setHintBusy(true)
+    setNotice('')
+    const res = await window.api.assistantHint(campaignId, fileRel, kind)
+    if (!res.ok) {
+      setNotice(`⚠ ${res.error ?? 'generování selhalo'}`)
+      setHintBusy(false)
+    }
+    // success path: the hint arrives via the assistant:hintNew push event,
+    // which clears hintBusy — single update path even for hotkey-triggered hints
+  }
+
+  const copyHint = async (hint: AssistantHint): Promise<void> => {
+    await navigator.clipboard.writeText(hint.content)
+    setNotice('Zkopírováno do schránky.')
+  }
+
+  const insertHint = async (hint: AssistantHint): Promise<void> => {
+    if (!fileRel) {
+      setNotice('⚠ Není otevřený dokument, kam vložit.')
+      return
+    }
+    const res = await window.api.appendFile(fileRel, `\n\n${hint.content}\n`)
+    if (res.ok) {
+      await window.api.assistantHintStatus(hint.id, 'accepted')
+      setHints((prev) => prev.map((h) => (h.id === hint.id ? { ...h, status: 'accepted' } : h)))
+      setNotice('Vloženo na konec dokumentu.')
+    } else {
+      setNotice(`⚠ ${res.error}`)
+    }
+  }
+
+  const dismissHint = async (hint: AssistantHint): Promise<void> => {
+    await window.api.assistantHintStatus(hint.id, 'dismissed')
+    setHints((prev) => prev.filter((h) => h.id !== hint.id))
+  }
+
   const running = status?.state === 'ready' || status?.state === 'starting'
+  const visibleHints = [...hints].reverse() // newest first
 
   return (
     <div className="assistant-panel">
@@ -154,6 +227,55 @@ export function AssistantPanel({ campaignId }: Props): React.JSX.Element {
         </div>
       )}
       {!campaignId && <p className="muted">Otevři kampaň, aby šlo poslouchání spustit.</p>}
+      {campaignId && (
+        <div className="assistant-actions">
+          {QUICK_ACTIONS.map((q) => (
+            <button
+              key={q.kind}
+              type="button"
+              className="assistant-action"
+              title={q.title}
+              disabled={hintBusy}
+              onClick={() => requestHint(q.kind)}
+            >
+              {q.icon} {q.label}
+            </button>
+          ))}
+          {hintBusy && <span className="assistant-thinking muted">…přemýšlím</span>}
+        </div>
+      )}
+      {notice && <p className="assistant-notice">{notice}</p>}
+      {visibleHints.length > 0 && (
+        <div className="assistant-hints">
+          {visibleHints.map((h) => (
+            <div key={h.id} className={`assistant-hint assistant-hint-${h.status}`}>
+              <div className="assistant-hint-head">
+                <span className="assistant-hint-kind">{HINT_LABEL[h.kind] ?? h.kind}</span>
+                <span className="assistant-hint-time muted">{fmtWall(h.created_at)}</span>
+                <span className="assistant-hint-btns">
+                  <button type="button" title="Kopírovat do schránky" onClick={() => copyHint(h)}>
+                    📋
+                  </button>
+                  <button
+                    type="button"
+                    title="Vložit na konec otevřeného dokumentu"
+                    disabled={!fileRel}
+                    onClick={() => insertHint(h)}
+                  >
+                    ⤵
+                  </button>
+                  <button type="button" title="Zahodit" onClick={() => dismissHint(h)}>
+                    ✕
+                  </button>
+                </span>
+              </div>
+              <div className="assistant-hint-body markdown-body">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{h.content}</ReactMarkdown>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="assistant-feed" ref={feedRef} onScroll={onFeedScroll}>
         {segments.length === 0 && (
           <p className="muted assistant-empty">

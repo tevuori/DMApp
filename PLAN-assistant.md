@@ -202,7 +202,29 @@ výrazný problém, je to argument pro faster-whisper fallback (Whisper je na
 code-switching tradičně odolnější) nebo aspoň pro posílení korekční vrstvy
 z fáze 4.
 
-### Fáze 2 — Manuální asistent (rychlá hodnota)
+### Fáze 2 — Manuální asistent (rychlá hodnota) — **HOTOVO ✅ (2026-12-10)**
+
+Implementováno a ověřeno end-to-end s reálným LLM (gpt-5-mini):
+- `src/main/assistant/prompts.ts` — pure prompt assembly (testovatelné bez electronu):
+  transcript window (15 min od nejnovějšího segmentu, cap 7000 znaků), formátování
+  `[HH:MM:SS] DM/hráči:`, ground-truth sekce družina/combat/hooky/kanon
+- `src/main/assistant/brain.ts` — `generateHint()`: DB kontext + llmAgentChat se
+  standardním approval flow + persistence do `assistant_hint` tabulky
+  (status new/accepted/dismissed, linkage na session), single-flight busy guard
+- UI v 🎙 AI ucho: 5 quick akcí (📖 👹 🧑 ❓ 💡), hint karty s markdown renderem,
+  📋 kopírovat / ⤵ do dokumentu / ✕ zahodit, „…přemýšlím" indikátor řízený
+  busy push eventy (funguje i pro hotkey-triggered generace — busy eventy se vysílají
+  až za busy-guardem, jinak by refused call zhasl indikátor běžící generace)
+- hotkey Ctrl+Shift+A = 💡 „porad mi teď" odkudkoliv + přepne na tab
+
+Ověřené výsledky (integrační testy eval4/eval5):
+- generace 7.3s, push eventy, persistence, dismiss/accept workflow, busy-guard
+  (souběžné volání: jedno busy=YES jedno ok=YES)
+- **kvalita obsahu nad očekávání**: LLM z transcriptu testů fáze 1 správně
+  pochopilo situaci, identifikovalo ASR zmatení („Pan Marek vs Kapitán Merek"
+  jako možná stejné NPC) a aplikovalo pravidla 5e korektně (surprise, advantage)
+- DOM test: quick akce renderují, hint karty persistují přes přepínání tabů,
+  hotkey end-to-end, markdown render
 
 1. Quick akce v tabu (UX pattern z ChatPanel): 📖 read-aloud návrh · 👹 enemáci
    pro improvizaci · 🧑 NPC quicksheet · ❓ rekapitulace „co se děje".

@@ -75,7 +75,7 @@ test('SQLite session log records manual and automatic events only while active',
         dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
         assistant: {
           pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
-          micDevice: 'off', sysDevice: 'off'
+          micDevice: 'off', sysDevice: 'off', autoStartWithSession: false
         }
       })
       const safety = await import('../src/main/aiSafety.js')
@@ -106,7 +106,7 @@ test('SQLite session log records manual and automatic events only while active',
         dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
         assistant: {
           pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
-          micDevice: 'off', sysDevice: 'off'
+          micDevice: 'off', sysDevice: 'off', autoStartWithSession: false
         }
       })
       const beforeDryRun = readFileSync(join(workspace, rel), 'utf-8')

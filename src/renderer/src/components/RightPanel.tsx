@@ -211,7 +211,7 @@ export function RightPanel(props: Props): React.JSX.Element {
         {tab === 'audio' && (
           <AudioPanel campaignId={props.campaignId} docContent={props.docContent} />
         )}
-        {tab === 'assistant' && <AssistantPanel campaignId={props.campaignId} />}
+        {tab === 'assistant' && <AssistantPanel campaignId={props.campaignId} fileRel={props.fileRel} />}
         {tab === 'chat' && (
           <ChatPanel
             campaignId={props.campaignId}
