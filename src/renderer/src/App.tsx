@@ -6,6 +6,7 @@ import { rollDice } from './lib/dice'
 import { stripDmOnlySections } from './lib/recapExport'
 import { Sidebar } from './components/Sidebar'
 import { MarkdownView } from './components/MarkdownView'
+import { HybridMarkdownEditor } from './components/HybridMarkdownEditor'
 import { Gallery } from './components/Gallery'
 import { RightPanel, type RightTab } from './components/RightPanel'
 import { SettingsModal } from './components/SettingsModal'
@@ -76,6 +77,7 @@ export default function App(): React.JSX.Element {
   const [present, setPresent] = useState(false)
   const [hideSpoilers, setHideSpoilers] = useState(false)
   const [splitPreview, setSplitPreview] = useState(true)
+  const [editorMode, setEditorMode] = useState<'hybrid' | 'source'>('hybrid')
   const [rolls, setRolls] = useState<RollEntry[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [llmReady, setLlmReady] = useState(false)
@@ -344,6 +346,10 @@ export default function App(): React.JSX.Element {
         setShortcutsOpen(false)
         return
       }
+      if (e.key === 'Escape' && paletteOpen) {
+        setPaletteOpen(false)
+        return
+      }
       if (!mod || !e.shiftKey) return
       if (key === 'k' || key === 'r') {
         // K is the documented shortcut; R remains as a dev-mode alias because
@@ -366,7 +372,7 @@ export default function App(): React.JSX.Element {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [quickRoll, goNextScene, focusSessionNote, shortcutsOpen])
+  }, [quickRoll, goNextScene, focusSessionNote, shortcutsOpen, paletteOpen])
 
   // Lazy Ctrl+K index: parse campaign markdown once per app run and extract
   // scenes/NPC/monster names with the same parser as the document view.
@@ -558,34 +564,50 @@ export default function App(): React.JSX.Element {
       />
       <main className="main">
         <div className="toolbar">
-          <span className="doc-title">
-            {view === 'gallery'
-              ? `🗺 Galerie — ${campaignId}`
-              : file
-                ? file.rel
-                : '— vyber dokument —'}
-            {hideSpoilers && <span className="spoiler-badge"> spoilery skryty</span>}
-          </span>
+          <div className="doc-context">
+            <span className="doc-kicker">{view === 'gallery' ? 'Galerie' : 'Dokument'}</span>
+            <span className="doc-title" title={file?.rel ?? ''}>
+              {view === 'gallery'
+                ? `Mapy a obrázky — ${campaignId}`
+                : file
+                  ? file.rel
+                  : 'Vyber dokument'}
+            </span>
+            {hideSpoilers && <span className="spoiler-badge">spoilery skryty</span>}
+          </div>
           <div className="toolbar-actions">
-            <button className="ghost" onClick={() => setPaletteOpen(true)} title="Command palette">
-              Ctrl+K
+            <button type="button" className="palette-trigger" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl+K)">
+              <span>Hledat / akce</span>
+              <kbd>Ctrl+K</kbd>
             </button>
             {file?.kind === 'markdown' && !editing && (
-              <button onClick={() => setEditing(true)}>Upravit</button>
+              <button type="button" className="toolbar-primary" onClick={() => setEditing(true)}>Upravit</button>
             )}
             {editing && (
-              <>
-                <button onClick={save} disabled={!dirty}>
+              <div className="toolbar-group" aria-label="Editace dokumentu">
+                <button type="button" className="toolbar-primary" onClick={save} disabled={!dirty}>
                   Uložit{dirty ? ' ●' : ''}
                 </button>
                 <button
-                  className={splitPreview ? 'active' : 'ghost'}
-                  onClick={() => setSplitPreview((v) => !v)}
-                  title="Zapnout/vypnout živý náhled vedle editoru"
+                  type="button"
+                  className={editorMode === 'hybrid' ? 'active' : 'ghost'}
+                  onClick={() => setEditorMode(editorMode === 'hybrid' ? 'source' : 'hybrid')}
+                  title="Přepnout hybridní/block editaci nebo klasický plaintext"
                 >
-                  Náhled
+                  {editorMode === 'hybrid' ? 'Hybrid' : 'Zdroj'}
                 </button>
+                {editorMode === 'source' && (
+                  <button
+                    type="button"
+                    className={splitPreview ? 'active' : 'ghost'}
+                    onClick={() => setSplitPreview((v) => !v)}
+                    title="Zapnout/vypnout živý náhled vedle editoru"
+                  >
+                    Náhled
+                  </button>
+                )}
                 <button
+                  type="button"
                   className="ghost"
                   onClick={() => {
                     setEditing(false)
@@ -595,33 +617,39 @@ export default function App(): React.JSX.Element {
                 >
                   Zrušit
                 </button>
-              </>
+              </div>
             )}
             {file?.kind === 'pdf' && (
-              <button onClick={() => file && window.api.openPath(file.rel)}>
+              <button type="button" onClick={() => file && window.api.openPath(file.rel)}>
                 Otevřít externě
               </button>
             )}
-            <button
-              className={present ? 'active' : ''}
-              onClick={() => setPresent((p) => !p)}
-              title="Režim čtení nahlas — zvýrazní read-aloud bloky (Ctrl+Shift+P)"
-            >
-              📖 Read-aloud
-            </button>
-            <button
-              className={hideSpoilers ? 'active' : 'ghost'}
-              onClick={() => setHideSpoilers((v) => !v)}
-              title="Skrýt DM-only/secret/spoiler sekce (Ctrl+Shift+S)"
-            >
-              🙈 Spoilery
-            </button>
-            <button className="ghost" onClick={() => setShortcutsOpen(true)} title="Klávesové zkratky (F1)">
-              ⌨
-            </button>
-            <button className="ghost" onClick={() => setSettingsOpen(true)} title="Nastavení">
-              ⚙
-            </button>
+            <div className="toolbar-group" aria-label="Režimy dokumentu">
+              <button
+                type="button"
+                className={present ? 'active' : ''}
+                onClick={() => setPresent((p) => !p)}
+                title="Režim čtení nahlas — zvýrazní read-aloud bloky (Ctrl+Shift+P)"
+              >
+                Read-aloud
+              </button>
+              <button
+                type="button"
+                className={hideSpoilers ? 'active' : 'ghost'}
+                onClick={() => setHideSpoilers((v) => !v)}
+                title="Skrýt DM-only/secret/spoiler sekce (Ctrl+Shift+S)"
+              >
+                Spoilery
+              </button>
+            </div>
+            <div className="toolbar-group utility-group" aria-label="Nápověda a nastavení">
+              <button type="button" className="ghost icon-button" onClick={() => setShortcutsOpen(true)} title="Klávesové zkratky (F1)" aria-label="Klávesové zkratky">
+                ?
+              </button>
+              <button type="button" className="ghost icon-button" onClick={() => setSettingsOpen(true)} title="Nastavení" aria-label="Nastavení">
+                ⚙
+              </button>
+            </div>
           </div>
         </div>
         <div className="doc-scroll">
@@ -630,11 +658,19 @@ export default function App(): React.JSX.Element {
           )}
           {view === 'doc' && !file && (
             <div className="empty-state">
-              <h2>DMApp</h2>
-              <p>Vyber kampaň a dokument vlevo, nebo stiskni Ctrl+K.</p>
-              <p className="muted">
-                Command palette najde soubory, scény, NPC, monstra i akce. F1 ukáže klávesové zkratky pro stůl.
-              </p>
+              <div className="empty-card">
+                <span className="empty-die">d20</span>
+                <h2>DMApp</h2>
+                <p>Vyber dokument vlevo, nebo pomocí command palety rychle najdi scénu, NPC či akci.</p>
+                <div className="empty-actions">
+                  <button type="button" className="toolbar-primary" onClick={() => setPaletteOpen(true)}>
+                    Hledat / akce <kbd>Ctrl+K</kbd>
+                  </button>
+                  <button type="button" className="ghost" onClick={() => setShortcutsOpen(true)}>
+                    Klávesové zkratky
+                  </button>
+                </div>
+              </div>
             </div>
           )}
           {view === 'doc' && file?.kind === 'markdown' && !editing && (
@@ -647,22 +683,34 @@ export default function App(): React.JSX.Element {
             />
           )}
           {view === 'doc' && file?.kind === 'markdown' && editing && (
-            <div className={splitPreview ? 'split-editor' : 'single-editor'}>
-              <textarea
-                className="editor"
+            editorMode === 'hybrid' ? (
+              <HybridMarkdownEditor
                 value={editBuffer}
-                onChange={(e) => {
-                  setEditBuffer(e.target.value)
+                baseDir={baseDir}
+                onRoll={onRoll}
+                onChange={(next) => {
+                  setEditBuffer(next)
                   setDirty(true)
                 }}
-                spellCheck={false}
               />
-              {splitPreview && (
-                <div className="editor-preview">
-                  <MarkdownView content={editBuffer} baseDir={baseDir} onRoll={onRoll} />
-                </div>
-              )}
-            </div>
+            ) : (
+              <div className={splitPreview ? 'split-editor' : 'single-editor'}>
+                <textarea
+                  className="editor"
+                  value={editBuffer}
+                  onChange={(e) => {
+                    setEditBuffer(e.target.value)
+                    setDirty(true)
+                  }}
+                  spellCheck={false}
+                />
+                {splitPreview && (
+                  <div className="editor-preview">
+                    <MarkdownView content={editBuffer} baseDir={baseDir} onRoll={onRoll} />
+                  </div>
+                )}
+              </div>
+            )
           )}
           {view === 'doc' && file?.kind === 'image' && (
             <div className="image-view">

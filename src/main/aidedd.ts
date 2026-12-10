@@ -38,6 +38,68 @@ export function critExpr(expr: string): string {
   return expr.replace(/(\d+)d(\d+)/g, (_m, n, s) => `${parseInt(n, 10) * 2}d${s}`)
 }
 
+
+export interface MonsterIndexEntry {
+  slug: string
+  name: string
+  cr: string
+  crNum: number
+  type: string
+  size: string
+  ac: string
+  hp: string
+  alignment: string
+  source: string
+}
+
+let monsterIndexCache: { at: number; rows: MonsterIndexEntry[] } | null = null
+
+function crNumber(cr: string): number {
+  if (cr.includes('/')) {
+    const [a, b] = cr.split('/').map(Number)
+    return b ? a / b : 0
+  }
+  return Number(cr) || 0
+}
+
+/** Parse and cache the public AideDD monster index for fuzzy tool-driven lookup. */
+export async function searchMonsterIndex(query: string, limit = 10): Promise<MonsterIndexEntry[]> {
+  if (!monsterIndexCache || Date.now() - monsterIndexCache.at > 24 * 3600 * 1000) {
+    const res = await fetch('https://www.aidedd.org/monster-dnd5/', { headers: { 'User-Agent': 'Mozilla/5.0 DMApp' } })
+    if (!res.ok) throw new Error(`AideDD index HTTP ${res.status}`)
+    const html = await res.text()
+    const rows: MonsterIndexEntry[] = []
+    const rowRe = /<tr><td class='nocel'.*?<a href='\.\.\/dnd\/monstres\.php\?vo=([a-z0-9-]+)'[^>]*>(.*?)<\/a><\/td>.*?<\/tr>/gs
+    let m
+    while ((m = rowRe.exec(html))) {
+      const cells = [...m[0].matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((x) => stripTags(x[1]))
+      rows.push({
+        slug: m[1], name: stripTags(m[2]), cr: cells[4] ?? '', crNum: crNumber(cells[4] ?? ''),
+        type: cells[5] ?? '', size: cells[6] ?? '', ac: cells[7] ?? '', hp: cells[8] ?? '',
+        alignment: cells[10] ?? '', source: cells[12] ?? ''
+      })
+    }
+    monsterIndexCache = { at: Date.now(), rows }
+  }
+  const q = query.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const terms = q.split(/\s+/).filter(Boolean)
+  return monsterIndexCache.rows
+    .map((row) => {
+      const hay = `${row.name} ${row.slug} ${row.type} ${row.size} ${row.alignment} ${row.source}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      let score = terms.every((t) => hay.includes(t)) ? 10 : 0
+      if (row.name.toLowerCase() === query.toLowerCase()) score += 30
+      if (row.slug === q.replace(/\s+/g, '-')) score += 25
+      for (const t of terms) if (row.name.toLowerCase().includes(t) || row.slug.includes(t)) score += 3
+      const crMatch = q.match(/cr\s*(\d+(?:[./]\d+)?)/)
+      if (crMatch && Math.abs(row.crNum - crNumber(crMatch[1].replace('.', '/'))) < 0.01) score += 8
+      return { row, score }
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.row.crNum - b.row.crNum)
+    .slice(0, limit)
+    .map((x) => x.row)
+}
+
 // ---- fetch ----
 
 export function slugFromInput(input: string): string | null {
@@ -99,10 +161,7 @@ function parseStatblock(html: string, slug: string, url: string): MonsterStatblo
   let r
   while ((r = rubRe.exec(html))) rubs.push({ title: stripTags(r[1]), idx: r.index })
 
-  for (let i = 0; i < rubs.length; i++) {
-    const start = rubs[i].idx
-    const end = i + 1 < rubs.length ? rubs[i + 1].idx : html.indexOf("class='description'")
-    const chunk = html.slice(start, end > start ? end : html.length)
+  const parseItems = (chunk: string): MonsterSectionItem[] => {
     const items: MonsterSectionItem[] = []
     const pRe = /<p>(.*?)<\/p>/gs
     let p
@@ -116,10 +175,26 @@ function parseStatblock(html: string, slug: string, url: string): MonsterStatblo
       const attack = parseAttack(itemName, text)
       items.push({ name: itemName || text.slice(0, 40), text, attack })
     }
+    return items
+  }
+
+  // AideDD puts passive traits before the first rubric heading (Actions,
+  // Reactions, …). Keep them as a synthetic Traits section instead of dropping
+  // them — they are part of the complete statblock.
+  const firstContentEnd = rubs.length ? rubs[0].idx : html.indexOf("class='description'")
+  const traits = parseItems(html.slice(0, firstContentEnd > 0 ? firstContentEnd : html.length))
+  if (traits.length) sections.push({ title: 'Traits', items: traits })
+
+  for (let i = 0; i < rubs.length; i++) {
+    const start = rubs[i].idx
+    const end = i + 1 < rubs.length ? rubs[i + 1].idx : html.indexOf("class='description'")
+    const chunk = html.slice(start, end > start ? end : html.length)
+    const items = parseItems(chunk)
     if (items.length) sections.push({ title: rubs[i].title, items })
   }
 
   const description = stripTags(html.match(/<div class='description'>(.*?)<\/div>/s)?.[1] ?? '')
+  const imageUrl = html.match(/<img src='(https:\/\/www\.aidedd\.org\/dnd\/images\/[^']+)'/)?.[1]
 
   return {
     slug,
@@ -133,7 +208,8 @@ function parseStatblock(html: string, slug: string, url: string): MonsterStatblo
     extras,
     sections,
     description,
-    sourceUrl: url
+    sourceUrl: url,
+    ...(imageUrl ? { imageUrl } : {})
   }
 }
 

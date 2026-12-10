@@ -68,6 +68,75 @@ async function rawChat(messages: ChatMessage[], model: string, withTools: boolea
   }
 }
 
+
+/** Streaming OpenAI-compatible chat call. Emits content deltas as they arrive;
+ * tool-call deltas are accumulated locally so agent loops still work. */
+async function rawChatStream(
+  messages: ChatMessage[],
+  model: string,
+  withTools: boolean,
+  onToken: (token: string) => void
+): Promise<RawResponse> {
+  const { baseUrl, apiKey } = getSettings().llm
+  if (!apiKey) return { ok: false, model, error: 'Chybí API klíč — nastav ho v Nastavení.' }
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, messages, stream: true, ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {}) })
+    })
+    if (!res.ok || !res.body) {
+      const body = await res.text().catch(() => '')
+      return { ok: false, model, error: `HTTP ${res.status}: ${body.slice(0, 300)}` }
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let content = ''
+    const toolParts = new Map<number, { id: string; name: string; arguments: string }>()
+    const flushLine = (line: string): void => {
+      if (!line.startsWith('data:')) return
+      const payload = line.slice(5).trim()
+      if (!payload || payload === '[DONE]') return
+      try {
+        const chunk = JSON.parse(payload) as {
+          choices?: { delta?: { content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] } }[]
+        }
+        const delta = chunk.choices?.[0]?.delta
+        if (!delta) return
+        if (delta.content) {
+          content += delta.content
+          onToken(delta.content)
+        }
+        for (const part of delta.tool_calls ?? []) {
+          const idx = part.index ?? 0
+          const cur = toolParts.get(idx) ?? { id: '', name: '', arguments: '' }
+          if (part.id) cur.id = part.id
+          if (part.function?.name) cur.name += part.function.name
+          if (part.function?.arguments) cur.arguments += part.function.arguments
+          toolParts.set(idx, cur)
+        }
+      } catch { /* partial SSE chunks are handled by buffering complete lines */ }
+    }
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      for (const line of lines) flushLine(line)
+    }
+    buffer += decoder.decode()
+    for (const line of buffer.split(/\r?\n/)) flushLine(line)
+    const toolCalls = [...toolParts.entries()].sort((a,b)=>a[0]-b[0]).map(([idx,p])=>({
+      id: p.id || `call_${idx}`, type: 'function' as const, function: { name: p.name, arguments: p.arguments }
+    })).filter((c)=>c.function.name)
+    return { ok: true, model, message: { role: 'assistant', content, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }
+  } catch (err) {
+    return { ok: false, model, error: String(err) }
+  }
+}
+
 /** Plain chat without tools. */
 export async function llmChat(messages: ChatMessage[], model?: string): Promise<LlmResult> {
   const useModel = model || getSettings().llm.model
@@ -90,7 +159,8 @@ export async function llmAgentChat(
   messages: ChatMessage[],
   ctx: AgentCtx,
   model?: string,
-  approveWrite?: AiApprovalFn
+  approveWrite?: AiApprovalFn,
+  onToken?: (token: string) => void
 ): Promise<LlmResult> {
   const useModel = model || getSettings().llm.model
   const actions: string[] = []
@@ -99,7 +169,12 @@ export async function llmAgentChat(
   const runCtx: AgentCtx = { ...ctx, approveWrite, writePreviews }
 
   for (let i = 0; i < MAX_LOOPS; i++) {
-    const res = await rawChat(msgs, useModel, true)
+    let res = onToken ? await rawChatStream(msgs, useModel, true, onToken) : await rawChat(msgs, useModel, true)
+    if (!res.ok && onToken) {
+      // Some OpenAI-compatible providers do not implement SSE streaming; keep
+      // full tool support rather than degrading the agent to plain chat.
+      res = await rawChat(msgs, useModel, true)
+    }
     if (!res.ok || !res.message) {
       // graceful fallback when the provider/model rejects tools entirely
       if (i === 0) {

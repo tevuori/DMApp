@@ -25,7 +25,8 @@ import type {
   SessionEvent,
   SessionEventKind,
   SessionRun,
-  SessionUiState
+  SessionUiState,
+  TranscriptSegment
 } from '../shared/types'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
 
@@ -211,6 +212,21 @@ export function getDb(): Database.Database {
       ON session_event(session_id, id);
     CREATE INDEX IF NOT EXISTS session_run_active_idx
       ON session_run(ended_at);
+    CREATE TABLE IF NOT EXISTS transcript_segment (
+      id INTEGER PRIMARY KEY,
+      session_id INTEGER REFERENCES session_run(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      source TEXT NOT NULL CHECK(source IN ('mic','sys')),
+      t0 REAL NOT NULL,
+      t1 REAL NOT NULL,
+      text TEXT NOT NULL,
+      wall TEXT DEFAULT '',
+      ts TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS transcript_segment_session_idx
+      ON transcript_segment(session_id, id);
+    CREATE INDEX IF NOT EXISTS transcript_segment_campaign_idx
+      ON transcript_segment(campaign, id);
     CREATE TABLE IF NOT EXISTS pc (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -566,6 +582,52 @@ export function addSessionEvent(
       'INSERT INTO session_event (session_id, campaign, kind, text, data) VALUES (?, ?, ?, ?, ?)'
     )
     .run(sessionId, session.campaign, kind, text.trim(), asJson(data)).lastInsertRowid as number
+}
+
+// ---- transcript segments (AI assistant STT) ----
+
+export function insertTranscriptSegment(seg: {
+  session_id: number | null
+  campaign: string
+  source: 'mic' | 'sys'
+  t0: number
+  t1: number
+  text: string
+  wall: string
+}): number {
+  return getDb()
+    .prepare(
+      `INSERT INTO transcript_segment (session_id, campaign, source, t0, t1, text, wall)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(seg.session_id, seg.campaign, seg.source, seg.t0, seg.t1, seg.text, seg.wall)
+    .lastInsertRowid as number
+}
+
+/** recent segments of a campaign — default cap keeps the assistant context bounded */
+export function listTranscriptSegments(
+  campaign: string,
+  opts: { sessionId?: number; limit?: number; sinceId?: number } = {}
+): TranscriptSegment[] {
+  const limit = opts.limit ?? 500
+  if (opts.sinceId !== undefined) {
+    return getDb()
+      .prepare(
+        'SELECT * FROM transcript_segment WHERE campaign = ? AND id > ? ORDER BY id LIMIT ?'
+      )
+      .all(campaign, opts.sinceId, limit) as TranscriptSegment[]
+  }
+  if (opts.sessionId !== undefined) {
+    return getDb()
+      .prepare(
+        'SELECT * FROM transcript_segment WHERE session_id = ? ORDER BY id DESC LIMIT ?'
+      )
+      .all(opts.sessionId, limit)
+      .reverse() as TranscriptSegment[]
+  }
+  return (getDb()
+    .prepare('SELECT * FROM transcript_segment WHERE campaign = ? ORDER BY id DESC LIMIT ?')
+    .all(campaign, limit) as TranscriptSegment[]).reverse()
 }
 
 function insertActiveSessionEvent(

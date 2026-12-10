@@ -47,6 +47,7 @@ import {
   getCombatEvents,
   listRecentSessions,
   listSessionEvents,
+  listTranscriptSegments,
   recordRoll,
   saveEncounterPreset,
   saveMonster,
@@ -77,6 +78,7 @@ import {
   saveParty
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
+import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant } from './assistant/sidecar'
 import { scanAssets } from './assets'
 import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
 import { requestAiApproval, resolveAiApproval } from './aiApproval'
@@ -133,6 +135,23 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
           1,
           Math.min(Math.floor(next.aiSafety?.snapshotKeep ?? cur.aiSafety.snapshotKeep), 100)
         )
+      },
+      generation: {
+        geminiBridgePath: next.generation?.geminiBridgePath ?? cur.generation.geminiBridgePath,
+        timeoutSec: next.generation?.timeoutSec ?? cur.generation.timeoutSec
+      },
+      dungeonRevealer: {
+        baseUrl: next.dungeonRevealer?.baseUrl ?? cur.dungeonRevealer.baseUrl,
+        passwordFile: next.dungeonRevealer?.passwordFile ?? cur.dungeonRevealer.passwordFile
+      },
+      assistant: {
+        pythonPath: next.assistant?.pythonPath ?? cur.assistant.pythonPath,
+        modelDir: next.assistant?.modelDir ?? cur.assistant.modelDir,
+        vadModel: next.assistant?.vadModel ?? cur.assistant.vadModel,
+        micDevice: next.assistant?.micDevice ?? cur.assistant.micDevice,
+        sysDevice: next.assistant?.sysDevice ?? cur.assistant.sysDevice,
+        autoStartWithSession:
+          next.assistant?.autoStartWithSession ?? cur.assistant.autoStartWithSession
       }
     }
     saveSettings(merged)
@@ -221,9 +240,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     'llm:chat',
-    (_e, messages: ChatMessage[], ctx?: AgentCtx, model?: string) =>
+    (e, messages: ChatMessage[], ctx?: AgentCtx, model?: string, requestId?: string) =>
       ctx
-        ? llmAgentChat(messages, ctx, model, (request) => requestAiApproval(request, getWindow))
+        ? llmAgentChat(messages, ctx, model, (request) => requestAiApproval(request, getWindow), requestId ? (token) => e.sender.send('llm:token', requestId, token) : undefined)
         : llmChat(messages, model)
   )
 
@@ -535,7 +554,17 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     'session:start',
     (_e, campaign: string, fileRel: string, title: string) => {
       try {
-        return { ok: true, id: startSession(campaign, fileRel, title) }
+        const id = startSession(campaign, fileRel, title)
+        // autostart AI ucho with the session timer when enabled — best effort,
+        // a misconfigured/missing sidecar must never block session start
+        if (getSettings().assistant.autoStartWithSession && !assistantRunning()) {
+          try {
+            startAssistant(campaign)
+          } catch {
+            /* autostart is best-effort */
+          }
+        }
+        return { ok: true, id }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
@@ -625,4 +654,21 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   // --- local audio scan ---
   ipcMain.handle('audio:list', (_e, campaign: string) => scanAudio(campaign))
+
+  // --- AI assistant (continuous STT sidecar) ---
+  initAssistantEvents(getWindow)
+  ipcMain.handle('assistant:start', (_e, campaignId: string) => {
+    if (!campaignId) return { ok: false, error: 'chybí kampaň' }
+    return startAssistant(campaignId)
+  })
+  ipcMain.handle('assistant:stop', () => {
+    stopAssistant()
+    return true
+  })
+  ipcMain.handle('assistant:status', () => assistantStatus())
+  ipcMain.handle(
+    'assistant:segments',
+    (_e, campaignId: string, opts?: { sessionId?: number; limit?: number; sinceId?: number }) =>
+      listTranscriptSegments(campaignId, opts)
+  )
 }

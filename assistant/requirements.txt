@@ -1,0 +1,3 @@
+# STT sidecar deps — pinned for reproducibility (python 3.12)
+sherpa-onnx==2.0.4
+numpy>=1.26,<3

@@ -21,7 +21,9 @@ import type {
   PcItem,
   PlayerCharacter,
   AiApprovalRequest,
-  AiWriteOperation
+  AiWriteOperation,
+  AssistantStatus,
+  TranscriptSegment
 } from '../shared/types'
 
 const api = {
@@ -52,8 +54,14 @@ const api = {
   llmChat: (
     messages: ChatMessage[],
     ctx?: { campaignId?: string | null; fileRel?: string | null },
-    model?: string
-  ) => ipcRenderer.invoke('llm:chat', messages, ctx, model),
+    model?: string,
+    requestId?: string
+  ) => ipcRenderer.invoke('llm:chat', messages, ctx, model, requestId),
+  onLlmToken: (cb: (requestId: string, token: string) => void) => {
+    const handler = (_e: unknown, requestId: string, token: string): void => cb(requestId, token)
+    ipcRenderer.on('llm:token', handler)
+    return () => ipcRenderer.removeListener('llm:token', handler)
+  },
   onAiApprovalRequest: (cb: (request: AiApprovalRequest) => void) => {
     const handler = (_e: unknown, request: AiApprovalRequest): void => cb(request)
     ipcRenderer.on('ai:approval-request', handler)
@@ -215,7 +223,31 @@ const api = {
     fields: { name?: string; expression?: string; targetName?: string; notes?: string }
   ) => ipcRenderer.invoke('diceMacros:update', id, fields),
   deleteDiceMacro: (id: number) => ipcRenderer.invoke('diceMacros:delete', id),
-  listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign)
+  listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign),
+  // --- AI assistant (continuous STT) ---
+  assistantStart: (campaignId: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('assistant:start', campaignId),
+  assistantStop: () => ipcRenderer.invoke('assistant:stop'),
+  assistantStatus: (): Promise<AssistantStatus> => ipcRenderer.invoke('assistant:status'),
+  assistantSegments: (
+    campaignId: string,
+    opts?: { sessionId?: number; limit?: number; sinceId?: number }
+  ): Promise<TranscriptSegment[]> => ipcRenderer.invoke('assistant:segments', campaignId, opts),
+  onAssistantSegment: (
+    cb: (seg: { id: number; source: 'mic' | 'sys'; t0: number; t1: number; text: string; wall: string }) => void
+  ) => {
+    const handler = (
+      _e: unknown,
+      seg: { id: number; source: 'mic' | 'sys'; t0: number; t1: number; text: string; wall: string }
+    ): void => cb(seg)
+    ipcRenderer.on('assistant:segment', handler)
+    return () => ipcRenderer.removeListener('assistant:segment', handler)
+  },
+  onAssistantStatus: (cb: (status: AssistantStatus) => void) => {
+    const handler = (_e: unknown, status: AssistantStatus): void => cb(status)
+    ipcRenderer.on('assistant:status', handler)
+    return () => ipcRenderer.removeListener('assistant:status', handler)
+  }
 }
 
 export type DmApi = typeof api

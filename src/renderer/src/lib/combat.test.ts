@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import type { Combatant, CombatState } from '../../../shared/types'
+import type { Combatant, CombatState, PlayerCharacter } from '../../../shared/types'
 import {
   advanceTurn,
   applyDamage,
   applyHealing,
+  combatantFromPc,
   critDiceExpr,
   makeAttackDamageEvent,
   makeAttackEvent,
   formatCombatLog,
+  mergePartyCombatants,
   sortCombatants,
   startCombat
 } from './combat'
@@ -47,6 +49,86 @@ function combatState(combatants: Combatant[], overrides: Partial<CombatState> = 
     ...overrides
   }
 }
+
+function pc(overrides: Partial<PlayerCharacter> = {}): PlayerCharacter {
+  return {
+    id: 7,
+    campaign: 'c1',
+    name: 'Áša',
+    player: 'Terka',
+    className: 'klerik',
+    level: 4,
+    ac: 17,
+    maxHp: 31,
+    hp: 24,
+    percBonus: 2,
+    insBonus: 3,
+    invBonus: 1,
+    languages: 'společná',
+    conditions: '["otupělá"]',
+    notes: '',
+    ...overrides
+  }
+}
+
+describe('party combatant import', () => {
+  it('creates a PC combatant with HP, AC, conditions and a stable pcId link', () => {
+    const c = combatantFromPc(pc(), 3, 'pc-combatant')
+    expect(c).toMatchObject({
+      id: 'pc-combatant',
+      pcId: 7,
+      kind: 'pc',
+      name: 'Áša',
+      initiative: null,
+      ac: 17,
+      maxHp: 31,
+      hp: 24,
+      tempHp: 0,
+      conditions: ['otupělá'],
+      defeated: false,
+      sortOrder: 3
+    })
+    expect(c.note).toContain('klerik 4')
+    expect(c.note).toContain('Terka')
+  })
+
+  it('merges only missing party members and matches legacy rows by folded name', () => {
+    const legacy = combatant({ id: 'legacy', kind: 'pc', name: 'asa', sortOrder: 0 })
+    const otherPc = pc({ id: 8, name: 'Bruno', conditions: '[]' })
+    const out = mergePartyCombatants(combatState([legacy]), [pc(), otherPc], () => 'new-id')
+    expect(out.added).toHaveLength(1)
+    expect(out.added[0]).toMatchObject({ id: 'new-id', pcId: 8, name: 'Bruno', sortOrder: 1 })
+    expect(out.state.combatants.map((c) => c.name)).toEqual(['asa', 'Bruno'])
+    expect(out.state.combatants[0].pcId).toBe(7)
+    expect(out.state.partyAutoLoadedIds).toEqual([7, 8])
+
+    const again = mergePartyCombatants(out.state, [pc(), otherPc], () => 'another-id')
+    expect(again.added).toEqual([])
+    expect(again.state).toBe(out.state)
+  })
+
+  it('marks a fully matching legacy party as auto-loaded without duplicating it', () => {
+    const legacy = combatant({ id: 'legacy', kind: 'pc', name: 'asa', sortOrder: 0 })
+    const out = mergePartyCombatants(combatState([legacy]), [pc()], () => 'unused')
+    expect(out.added).toEqual([])
+    expect(out.state.partyAutoLoadedIds).toEqual([7])
+    expect(out.state.combatants).toHaveLength(1)
+  })
+
+
+  it('does not re-add deliberately removed PCs, but still auto-adds newly created party members', () => {
+    const first = mergePartyCombatants(combatState([]), [pc()], () => 'asa-combatant')
+    const removedState: CombatState = { ...first.state, combatants: [] }
+    const bruno = pc({ id: 8, name: 'Bruno', conditions: '[]' })
+
+    const automatic = mergePartyCombatants(removedState, [pc(), bruno], () => 'bruno-combatant')
+    expect(automatic.added.map((c) => c.name)).toEqual(['Bruno'])
+    expect(automatic.state.partyAutoLoadedIds).toEqual([7, 8])
+
+    const forced = mergePartyCombatants(removedState, [pc()], () => 'asa-again', true)
+    expect(forced.added.map((c) => c.name)).toEqual(['Áša'])
+  })
+})
 
 describe('applyDamage', () => {
   it('consumes temporary HP before normal HP and clamps at zero', () => {

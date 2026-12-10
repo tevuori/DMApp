@@ -70,7 +70,13 @@ test('SQLite session log records manual and automatic events only while active',
       settings.saveSettings({
         workspaceRoot: workspace,
         llm: { baseUrl: 'http://test.invalid', apiKey: '', model: 'test' },
-        aiSafety: { autoApprove: true, dryRun: false, snapshotKeep: 10 }
+        aiSafety: { autoApprove: true, dryRun: false, snapshotKeep: 10 },
+        generation: { geminiBridgePath: '/nonexistent', timeoutSec: 60 },
+        dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
+        assistant: {
+          pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
+          micDevice: 'off', sysDevice: 'off'
+        }
       })
       const safety = await import('../src/main/aiSafety.js')
       const applied = await safety.guardedDocumentWrite({
@@ -95,7 +101,13 @@ test('SQLite session log records manual and automatic events only while active',
       settings.saveSettings({
         workspaceRoot: workspace,
         llm: { baseUrl: 'http://test.invalid', apiKey: '', model: 'test' },
-        aiSafety: { autoApprove: true, dryRun: true, snapshotKeep: 10 }
+        aiSafety: { autoApprove: true, dryRun: true, snapshotKeep: 10 },
+        generation: { geminiBridgePath: '/nonexistent', timeoutSec: 60 },
+        dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
+        assistant: {
+          pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
+          micDevice: 'off', sysDevice: 'off'
+        }
       })
       const beforeDryRun = readFileSync(join(workspace, rel), 'utf-8')
       const dry = await safety.guardedDocumentWrite({

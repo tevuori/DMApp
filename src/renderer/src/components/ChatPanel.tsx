@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import type { AiWriteOperation, AiWritePreview, ChatMessage } from '../../../shared/types'
 import { AI_OP_STATUS_CS } from '../../../shared/aiSafety'
 
@@ -33,7 +35,51 @@ const QUICK_ACTIONS: { label: string; template: string }[] = [
   }
 ]
 
-type UiMsg = ChatMessage & { actions?: string[]; previews?: AiWritePreview[] }
+type AgentMode = 'planner' | 'play'
+
+const MODE_DEFS: Record<AgentMode, { label: string; hint: string; system: string }> = {
+  planner: {
+    label: 'Plánovač session',
+    hint: 'psaní kampaně, mapy, assety, monstra, Dungeon Revealer',
+    system:
+      'Režim: PLÁNOVAČ SESSION. Pomáhej DMovi připravovat kampaň a session. Piš česky přímo použitelné markdown sekce, navrhuj strukturu scén, read-aloud, encountery, hooky a loot. Aktivně používej nástroje: search_monster_database + add_monster pro AIDEDD monstra, generate_visual_asset pro mapy/scény/portréty/tokeny přes nastavenou Gemini pipeline, export_asset_to_dungeon_revealer a update_dungeon_revealer_tokens pro export a tokeny. Když uživatel žádá vytvoření nebo úpravu přípravy, nepiš jen návrh — proveď ho nástroji, pokud máš dost informací.'
+  },
+  play: {
+    label: 'Pomocník při hraní',
+    hint: 'pravidla, lore lookup, improvizace, rychlé změny za běhu',
+    system:
+      'Režim: POMOCNÍK PŘI HRANÍ. Buď rychlý stolní copilot DMe. Odpovídej krátce a prakticky. Hledej v kampani přes search_lore, pomáhej s pravidly D&D 5e/2024, improvizací mimo mapu, NPC reakcemi a okamžitými dopady. Používej nástroje pro hody kostkami, úpravu HP/statů PC, rychlé lore poznámky, vložení improvizovaného obsahu do dokumentu, přidání monster a případně rychlou battlemapu/asset. U nezvratných změn světa nejdřív zvaž proposed canon místo confirmed.'
+  }
+}
+
+type UiMsg = ChatMessage & { actions?: string[]; previews?: AiWritePreview[]; streaming?: boolean }
+
+function lastStreamingIndex(messages: UiMsg[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant' && messages[i].streaming) return i
+  }
+  return -1
+}
+
+interface StoredChatSession {
+  id: string
+  title: string
+  ts: number
+  campaignId: string | null
+  fileRel: string | null
+  mode: AgentMode
+  messages: UiMsg[]
+}
+
+const CHAT_SESSIONS_KEY = 'dmapp.chatSessions.v1'
+
+function loadChatSessions(): StoredChatSession[] {
+  try { return JSON.parse(localStorage.getItem(CHAT_SESSIONS_KEY) ?? '[]') } catch { return [] }
+}
+
+function saveChatSessions(sessions: StoredChatSession[]): void {
+  localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(sessions.slice(0, 15)))
+}
 
 export function ChatPanel({
   campaignId,
@@ -50,8 +96,46 @@ export function ChatPanel({
   const [withCanon, setWithCanon] = useState(true)
   const [notice, setNotice] = useState('')
   const [dryRun, setDryRun] = useState(false)
+  const [agentMode, setAgentMode] = useState<AgentMode>('planner')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [chatHistoryOpen, setChatHistoryOpen] = useState(false)
   const [history, setHistory] = useState<AiWriteOperation[]>([])
+  const [chatSessions, setChatSessions] = useState<StoredChatSession[]>(() => loadChatSessions())
+  const chatSessionId = useRef<string | null>(null)
+  const activeStreamId = useRef<string | null>(null)
+
+  useEffect(() => {
+    return window.api.onLlmToken((requestId, token) => {
+      if (requestId !== activeStreamId.current) return
+      setMessages((current) => {
+        const idx = lastStreamingIndex(current)
+        if (idx < 0) return current
+        const next = [...current]
+        next[idx] = { ...next[idx], content: `${next[idx].content ?? ''}${token}` }
+        return next
+      })
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!messages.length || messages.some((m) => m.streaming)) return
+    if (!chatSessionId.current) chatSessionId.current = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const firstUser = messages.find((m) => m.role === 'user')?.content ?? 'Chat'
+    const session: StoredChatSession = {
+      id: chatSessionId.current,
+      title: String(firstUser).replace(/\s+/g, ' ').slice(0, 72),
+      ts: Date.now(),
+      campaignId,
+      fileRel,
+      mode: agentMode,
+      messages: messages.map(({ role, content, actions, previews }) => ({ role, content, actions, previews }))
+    }
+    setChatSessions((prev) => {
+      const next = [session, ...prev.filter((x) => x.id !== session.id)].slice(0, 15)
+      saveChatSessions(next)
+      return next
+    })
+  }, [messages, campaignId, fileRel, agentMode])
 
   const reloadHistory = (): void => {
     window.api.listAiWriteHistory(30).then(setHistory).catch(() => setHistory([]))
@@ -80,7 +164,10 @@ export function ChatPanel({
     await window.api.saveSettings({
       workspaceRoot: s.workspaceRoot,
       llm: { baseUrl: s.llm.baseUrl, model: s.llm.model, apiKey: '' },
-      aiSafety: { ...s.aiSafety, dryRun: checked }
+      aiSafety: { ...s.aiSafety, dryRun: checked },
+      generation: s.generation,
+      dungeonRevealer: s.dungeonRevealer,
+      assistant: s.assistant
     })
     setNotice(checked ? 'Dry-run zapnutý — AI dokumenty nezmění.' : 'Dry-run vypnutý.')
   }
@@ -91,6 +178,21 @@ export function ChatPanel({
     reloadHistory()
   }
 
+  const clearMemory = (): void => {
+    setMessages([])
+    setInput('')
+    setNotice('Paměť chatu vymazána — nový kontext bez předchozích zpráv.')
+    chatSessionId.current = null
+  }
+
+  const openChatSession = (session: StoredChatSession): void => {
+    chatSessionId.current = session.id
+    setMessages(session.messages)
+    setAgentMode(session.mode)
+    setChatHistoryOpen(false)
+    setNotice(`Otevřen chat z historie: ${session.title}`)
+  }
+
   const send = async (): Promise<void> => {
     const text = input.trim()
     if (!text || busy) return
@@ -98,7 +200,8 @@ export function ChatPanel({
     const ctx: ChatMessage[] = []
     const sysParts: string[] = [
       'Jsi asistent Dungeon Mastera pro českou D&D 5e 2024 kampaň. Odpovídej česky, stručně, použitelně u stolu, ve stylu dokumentu. Výstup formátuj markdownem vložitelným přímo do session dokumentu.',
-      'Máš k dispozici nástroje propojené s aplikací — vkládat text do otevřeného dokumentu (append_to_document / insert_under_heading), přidávat statblocky monster z AIDEDD i s makro tlačítky (add_monster, anglický slug), zapisovat kanon fakty (add_canon_fact) a hooky na "dohrát příště" (add_hook), prohledávat dokumenty kampaně (search_lore) a házet kostkami (roll_dice). Používej je, když to dává smysl — např. když uživatel žádá "napiš to do dokumentu", "přidej ghula", "zapiš do kanonu" apod.'
+      MODE_DEFS[agentMode].system,
+      'Máš k dispozici nástroje propojené s aplikací — vkládat text do dokumentu (append_to_document / insert_under_heading), hledat a přidávat AIDEDD monstra (search_monster_database / add_monster), generovat a kategorizovat obrázky přes Gemini pipeline (generate_visual_asset), exportovat mapy a upravovat tokeny v Dungeon Revealeru (export_asset_to_dungeon_revealer / update_dungeon_revealer_tokens), zapisovat kanon a hooky, prohledávat kampaň (search_lore), házet kostkami (roll_dice), měnit HP/stavy/staty PC (damage_pc / heal_pc / pc_condition / update_pc_stats) a rychle upravovat lore poznámky (update_lore_note). Používej je, když má uživatelův požadavek reálný efekt v aplikaci — nepiš jen, že to jde udělat. Když do dokumentu zapisuješ vygenerovanou mapu/asset, vždy použij skutečný markdown image embed vrácený nástrojem (`![název](relativní/cesta.png)`), ne jen textovou cestu.'
     ]
     if (withCanon && campaignId) {
       const facts = await window.api.listCanon(campaignId)
@@ -116,22 +219,29 @@ export function ChatPanel({
     setInput('')
     setBusy(true)
     setNotice('')
-    setMessages((m) => [...m, userMsg])
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    activeStreamId.current = requestId
+    setMessages((m) => [...m, userMsg, { role: 'assistant', content: '', streaming: true }])
     const history: ChatMessage[] = messages.map(({ role, content }) => ({ role, content }))
     const res = await window.api.llmChat([...ctx, ...history, userMsg], {
       campaignId,
       fileRel
-    })
+    }, undefined, requestId)
     setBusy(false)
-    setMessages((m) => [
-      ...m,
-      {
+    activeStreamId.current = null
+    setMessages((m) => {
+      const idx = lastStreamingIndex(m)
+      const finalMsg: UiMsg = {
         role: 'assistant',
         content: res.ok ? (res.content ?? '') : `⚠ ${res.error}`,
         actions: res.actions,
         previews: res.previews
       }
-    ])
+      if (idx < 0) return [...m, finalMsg]
+      const next = [...m]
+      next[idx] = finalMsg
+      return next
+    })
     reloadHistory()
   }
 
@@ -143,6 +253,22 @@ export function ChatPanel({
 
   return (
     <div className="chat-panel">
+      <div className="agent-mode-row" role="tablist" aria-label="Režim AI agenta">
+        {(Object.keys(MODE_DEFS) as AgentMode[]).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            role="tab"
+            aria-selected={agentMode === mode}
+            className={agentMode === mode ? 'active' : ''}
+            title={MODE_DEFS[mode].hint}
+            onClick={() => setAgentMode(mode)}
+          >
+            {MODE_DEFS[mode].label}
+          </button>
+        ))}
+      </div>
+      <p className="muted small agent-mode-hint">{MODE_DEFS[agentMode].hint}</p>
       <div className="chat-ctx-row">
         <label className="chat-ctx">
           <input type="checkbox" checked={withDoc} onChange={(e) => setWithDoc(e.target.checked)} />
@@ -162,6 +288,16 @@ export function ChatPanel({
         </label>
       </div>
       <div className="ai-safety-bar">
+        <button className="ghost small-btn" onClick={clearMemory} title="Vyčistit kontext konverzace pro další prompt">
+          Nová paměť
+        </button>
+        <button
+          className={`ghost small-btn ${chatHistoryOpen ? 'active' : ''}`}
+          onClick={() => setChatHistoryOpen((open) => !open)}
+          title="Otevřít dřívější chatovou session"
+        >
+          Chaty ({chatSessions.length})
+        </button>
         <button
           className="ghost small-btn"
           onClick={() => void rollback()}
@@ -179,6 +315,20 @@ export function ChatPanel({
           Historie AI ({history.length})
         </button>
       </div>
+      {chatHistoryOpen && (
+        <div className="ai-history chat-session-history">
+          {chatSessions.length === 0 && <p className="muted small">Zatím žádné uložené chaty.</p>}
+          {chatSessions.map((session) => (
+            <button key={session.id} type="button" className="chat-session-item" onClick={() => openChatSession(session)}>
+              <strong>{session.title}</strong>
+              <span className="muted small">
+                {new Date(session.ts).toLocaleString('cs-CZ')} · {MODE_DEFS[session.mode].label}
+                {session.fileRel ? ` · ${session.fileRel}` : ''}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       {historyOpen && (
         <div className="ai-history">
           {history.length === 0 && <p className="muted small">Zatím žádné AI operace.</p>}
@@ -223,7 +373,9 @@ export function ChatPanel({
       <div className="chat-log">
         {messages.map((m, i) => (
           <div key={i} className={`chat-msg ${m.role}`}>
-            <div className="chat-msg-text">{m.content}</div>
+            <div className="chat-msg-text markdown-body">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content ?? ''}</ReactMarkdown>
+            </div>
             {m.actions && m.actions.length > 0 && (
               <div className="chat-actions">
                 {m.actions.map((a, j) => (
@@ -262,16 +414,16 @@ export function ChatPanel({
             )}
           </div>
         ))}
-        {busy && <div className="chat-msg assistant muted">…přemýšlím</div>}
+        {busy && !messages.some((m) => m.streaming && m.content) && <div className="chat-msg assistant muted">…přemýšlím</div>}
       </div>
       <div className="chat-input">
         <textarea
           rows={3}
-          placeholder="Zeptej se / popros o draft… (Ctrl+Enter odešle)"
+          placeholder="Zeptej se / popros o draft… (Enter odešle, Shift+Enter nový řádek)"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send()
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
           }}
         />
         <button onClick={send} disabled={busy || !input.trim()}>

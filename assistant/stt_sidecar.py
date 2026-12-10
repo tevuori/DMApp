@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""DMApp STT sidecar — continuous pseudo-streaming transcription.
+
+Captures microphone and/or system audio via parec (pipewire-pulse), segments
+speech with Silero VAD, transcribes segments with NVIDIA parakeet-tdt-0.6b-v3
+(int8 ONNX, sherpa-onnx) and emits newline-delimited JSON on stdout.
+
+stdout protocol (one JSON object per line, nothing else ever goes to stdout):
+  {"type": "status",  "state": "loading" | "ready" | "error", ...}
+  {"type": "segment", "source": "mic"|"sys", "t0": float, "t1": float,
+   "text": str, "wall": str, "dur_decode": float}
+  {"type": "source",  "source": "mic"|"sys", "state": "up"|"down"|"off", "device": str}
+
+t0/t1 are seconds since sidecar start (monotonic) — the main process anchors
+them to its own clock. Diagnostics go to stderr only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+
+import numpy as np
+
+RATE = 16000
+WINDOW = 512  # silero vad window in samples (32 ms @ 16 kHz)
+BYTES_PER_WINDOW = WINDOW * 2  # s16le
+
+# segmentation tuning — conversational speech
+MIN_SILENCE_S = 0.7       # pause length that closes a segment
+MIN_SPEECH_S = 0.3        # shorter segments are dropped as noise
+MAX_SEGMENT_S = 14.0      # force-close so latency stays bounded
+PAD_S = 0.25              # audio kept around detected boundaries
+
+
+def log_err(msg: str) -> None:
+    print(f"[sidecar] {msg}", file=sys.stderr, flush=True)
+
+
+def emit(obj: dict) -> None:
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+def pactl_default(kind: str) -> str:
+    """kind: 'source' | 'sink' — best-effort pactl discovery, '' on failure."""
+    try:
+        out = subprocess.run(
+            ["pactl", f"get-default-{kind}"], capture_output=True, text=True, timeout=5
+        )
+        if out.returncode == 0:
+            return out.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def resolve_devices(args: argparse.Namespace) -> dict:
+    """Resolve final device names for parec. Empty string = capture off."""
+    mic = args.mic_device
+    if mic == "auto":
+        mic = pactl_default("source")
+    sysdev = args.sys_device
+    if sysdev == "auto":
+        sink = pactl_default("sink")
+        sysdev = f"{sink}.monitor" if sink else ""
+    return {"mic": mic, "sys": sysdev}
+
+
+class Segmenter:
+    """Turns a stream of VAD window decisions into closed speech segments."""
+
+    def __init__(self, source: str, outq: "queue.Queue", clock0: float):
+        self.source = source
+        self.outq = outq
+        self.clock0 = clock0
+        self.in_speech = False
+        self.silence_s = 0.0
+        self.speech_s = 0.0
+        self.seg_start = 0.0
+        self.buf: list[np.ndarray] = []
+        self.pre_buf: list[np.ndarray] = []  # ring of pre-speech padding windows
+        self.pre_n = int(PAD_S * RATE / WINDOW)
+        self.t = 0.0  # stream time in seconds
+
+    def feed(self, window: np.ndarray, is_speech: bool) -> None:
+        dt = WINDOW / RATE
+        if is_speech:
+            if not self.in_speech:
+                self.in_speech = True
+                self.seg_start = max(0.0, self.t - len(self.pre_buf) * dt)
+                self.buf = list(self.pre_buf)
+            self.buf.append(window)
+            self.speech_s += dt
+            self.silence_s = 0.0
+            if self.speech_s >= MAX_SEGMENT_S:
+                # continuous speech (e.g. radio) never hits the silence branch —
+                # force-close so segments keep flowing and latency stays bounded
+                self._close()
+        else:
+            if self.in_speech:
+                self.buf.append(window)  # keep natural intra-segment pauses
+                self.silence_s += dt
+                if self.silence_s >= MIN_SILENCE_S or self.speech_s >= MAX_SEGMENT_S:
+                    self._close()
+            else:
+                self.pre_buf.append(window)
+                if len(self.pre_buf) > self.pre_n:
+                    self.pre_buf.pop(0)
+        self.t += dt
+
+    def _close(self) -> None:
+        if self.speech_s >= MIN_SPEECH_S and self.buf:
+            samples = np.concatenate(self.buf)
+            self.outq.put(
+                {
+                    "source": self.source,
+                    "t0": self.seg_start,
+                    "t1": self.t,
+                    "samples": samples,
+                }
+            )
+        self.in_speech = False
+        self.silence_s = 0.0
+        self.speech_s = 0.0
+        self.buf = []
+        # stale pre-speech padding must not leak into the next segment —
+        # after a force-close mid-speech it would corrupt both timing and audio
+        self.pre_buf = []
+
+    def flush(self) -> None:
+        if self.in_speech:
+            self._close()
+
+
+def capture_thread(
+    source: str, device: str, vad, outq: "queue.Queue", clock0: float, stop: threading.Event
+) -> None:
+    """Spawn parec for one device, run VAD segmentation, push closed segments."""
+    cmd = [
+        "parec",
+        f"--device={device}",
+        "--format=s16le",
+        f"--rate={RATE}",
+        "--channels=1",
+        "--latency-msec=40",
+        "--file-format=raw",
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
+        )
+    except FileNotFoundError:
+        emit({"type": "source", "source": source, "state": "down", "device": device,
+              "error": "parec not found"})
+        return
+    assert proc.stdout is not None
+    emit({"type": "source", "source": source, "state": "up", "device": device})
+    seg = Segmenter(source, outq, clock0)
+    fd = proc.stdout.fileno()
+    carry = b""
+    try:
+        while not stop.is_set():
+            try:
+                chunk = os.read(fd, BYTES_PER_WINDOW * 8)
+            except OSError:
+                break
+            if not chunk:
+                break
+            carry += chunk
+            while len(carry) >= BYTES_PER_WINDOW:
+                frame, carry = carry[:BYTES_PER_WINDOW], carry[BYTES_PER_WINDOW:]
+                samples = (
+                    np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
+                )
+                try:
+                    speech = vad.is_speech(samples.tolist())
+                except Exception as exc:  # vad failure must not kill capture
+                    log_err(f"vad error ({source}): {exc}")
+                    speech = False
+                seg.feed(samples, speech)
+    finally:
+        seg.flush()
+        stop.set()
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            proc.kill()
+        emit({"type": "source", "source": source, "state": "down", "device": device})
+
+
+def asr_thread(recognizer, inq: "queue.Queue", stop: threading.Event) -> None:
+    """Single decode worker — the recognizer is not reentrant."""
+    while not stop.is_set():
+        try:
+            job = inq.get(timeout=0.25)
+        except queue.Empty:
+            continue
+        if job is None:
+            return
+        started = time.monotonic()
+        try:
+            stream = recognizer.create_stream()
+            stream.accept_waveform(RATE, job["samples"])
+            recognizer.decode_stream(stream)
+            text = stream.result.text.strip()
+        except Exception as exc:
+            log_err(f"decode error: {exc}")
+            continue
+        if not text:
+            continue
+        emit(
+            {
+                "type": "segment",
+                "source": job["source"],
+                "t0": round(job["t0"], 2),
+                "t1": round(job["t1"], 2),
+                "text": text,
+                "wall": datetime.now(timezone.utc).isoformat(),
+                "dur_decode": round(time.monotonic() - started, 2),
+            }
+        )
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model-dir", required=True)
+    ap.add_argument("--vad-model", required=True)
+    ap.add_argument("--mic-device", default="auto", help='pulse source name, "auto" or "off"')
+    ap.add_argument("--sys-device", default="auto", help='pulse monitor source, "auto" or "off"')
+    ap.add_argument("--threads", type=int, default=2)
+    args = ap.parse_args()
+
+    import sherpa_onnx  # deferred — slow import, after arg validation
+
+    emit({"type": "status", "state": "loading"})
+    d = args.model_dir
+    try:
+        recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+            encoder=f"{d}/encoder.int8.onnx",
+            decoder=f"{d}/decoder.int8.onnx",
+            joiner=f"{d}/joiner.int8.onnx",
+            tokens=f"{d}/tokens.txt",
+            num_threads=args.threads,
+            model_type="nemo_transducer",
+        )
+    except Exception as exc:
+        emit({"type": "status", "state": "error", "error": f"recognizer: {exc}"})
+        return 1
+
+    vad_cfg = sherpa_onnx.VadModelConfig()
+    vad_cfg.silero_vad.model = args.vad_model
+    vad_cfg.silero_vad.threshold = 0.5
+    vad_cfg.silero_vad.min_speech_duration = MIN_SPEECH_S
+    vad_cfg.silero_vad.min_silence_duration = MIN_SILENCE_S
+    vad_cfg.sample_rate = RATE
+    vad_cfg.num_threads = 1
+    if not vad_cfg.validate():
+        emit({"type": "status", "state": "error", "error": "invalid vad config"})
+        return 1
+
+    # one VadModel per channel — they are stateful
+    vads = {}
+    devices = resolve_devices(args)
+    active = {src: dev for src, dev in devices.items() if dev and getattr(args, f"{src}_device") != "off"}
+    for src in ("mic", "sys"):
+        if src not in active:
+            emit({"type": "source", "source": src, "state": "off", "device": ""})
+    if not active:
+        emit({"type": "status", "state": "error", "error": "both sources disabled/unresolved"})
+        return 1
+
+    inq: queue.Queue = queue.Queue(maxsize=32)
+    stop = threading.Event()
+    clock0 = time.monotonic()
+    threads = []
+    for src, dev in active.items():
+        vads[src] = sherpa_onnx.VadModel.create(vad_cfg)
+        t = threading.Thread(
+            target=capture_thread, args=(src, dev, vads[src], inq, clock0, stop), daemon=True
+        )
+        t.start()
+        threads.append(t)
+    worker = threading.Thread(target=asr_thread, args=(recognizer, inq, stop), daemon=True)
+    worker.start()
+
+    emit({"type": "status", "state": "ready"})
+
+    def shutdown(*_a):
+        stop.set()
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+
+    # stdin EOF (electron main closed/crashed) also terminates us
+    def watch_stdin():
+        try:
+            sys.stdin.read()
+        except Exception:
+            pass
+        stop.set()
+
+    threading.Thread(target=watch_stdin, daemon=True).start()
+
+    while not stop.is_set():
+        time.sleep(0.5)
+        # if every capture thread died unexpectedly, exit so the parent can restart us
+        if not stop.is_set() and all(not t.is_alive() for t in threads):
+            emit({"type": "status", "state": "error", "error": "all capture sources down"})
+            return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

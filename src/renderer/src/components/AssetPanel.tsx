@@ -13,6 +13,8 @@ const KIND_LABEL: Record<AssetKind | 'all' | 'missing', string> = {
   maps: 'Mapy',
   illustrations: 'Ilustrace',
   portraits: 'Portréty',
+  scenes: 'Scény',
+  tokens: 'Tokeny',
   other: 'Ostatní',
   missing: 'Chybí'
 }

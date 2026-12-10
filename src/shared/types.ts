@@ -88,10 +88,25 @@ export interface AiSafetySettings {
   snapshotKeep: number
 }
 
+export interface GenerationSettings {
+  /** executable of the configured Gemini browser bridge */
+  geminiBridgePath: string
+  timeoutSec: number
+}
+
+export interface DungeonRevealerSettings {
+  baseUrl: string
+  /** local file containing the DM password; never copied into settings.json */
+  passwordFile: string
+}
+
 export interface AppSettings {
   workspaceRoot: string
   llm: LlmSettings
   aiSafety: AiSafetySettings
+  generation: GenerationSettings
+  dungeonRevealer: DungeonRevealerSettings
+  assistant: AssistantSettings
 }
 
 export type AiWriteOpStatus = 'applied' | 'dry-run' | 'rejected' | 'rolled-back'
@@ -438,6 +453,8 @@ export interface Combatant {
   id: string
   kind: CombatantKind
   name: string
+  /** link back to the PC row in the Družina table when this combatant came from it */
+  pcId?: number
   initiative: number | null
   dexMod: number
   ac?: number
@@ -465,6 +482,8 @@ export interface CombatState {
   round: number
   activeId: string | null
   combatants: Combatant[]
+  /** PC row ids already imported once; removing their combatants will not make them reappear */
+  partyAutoLoadedIds?: number[]
   createdAt: string
   updatedAt: string
 }
@@ -504,7 +523,7 @@ export interface CombatCommit {
 
 // ---- Gemini asset inventory ----
 
-export type AssetKind = 'maps' | 'illustrations' | 'portraits' | 'other'
+export type AssetKind = 'maps' | 'illustrations' | 'portraits' | 'scenes' | 'tokens' | 'other'
 
 export interface AssetPrompt {
   /** number from `XX — Title` heading in gemini-prompty.txt */
@@ -569,4 +588,50 @@ export interface MonsterStatblock {
   sections: MonsterSection[]
   description: string
   sourceUrl: string
+  /** public AideDD illustration URL when the monster has one */
+  imageUrl?: string
+}
+
+// ---- AI assistant (continuous STT + hints) ----
+
+export type TranscriptSource = 'mic' | 'sys'
+
+/** one decoded speech segment from the STT sidecar */
+export interface TranscriptSegment {
+  id: number
+  session_id: number | null
+  campaign: string
+  source: TranscriptSource
+  /** seconds since sidecar start (monotonic clock of the capture run) */
+  t0: number
+  t1: number
+  text: string
+  /** wall-clock ISO time when the segment was decoded */
+  wall: string
+  ts: string
+}
+
+export interface AssistantSettings {
+  /** python executable of the assistant venv */
+  pythonPath: string
+  /** dir with encoder/decoder/joiner int8 onnx + tokens.txt */
+  modelDir: string
+  /** silero vad onnx file */
+  vadModel: string
+  /** pulse source for the mic — 'auto', 'off' or explicit device name */
+  micDevice: string
+  /** pulse monitor source for system audio — 'auto', 'off' or explicit device */
+  sysDevice: string
+  /** start listening automatically when a session timer starts */
+  autoStartWithSession: boolean
+}
+
+export type AssistantSidecarState = 'off' | 'starting' | 'ready' | 'error'
+
+export interface AssistantStatus {
+  state: AssistantSidecarState
+  error?: string
+  sources: { mic: 'up' | 'down' | 'off'; sys: 'up' | 'down' | 'off' }
+  /** monotonic seconds of the current capture run — renderer anchors t0/t1 with it */
+  startedAt: string | null
 }

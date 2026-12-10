@@ -3,8 +3,10 @@ import type {
   CombatCommit,
   CombatEvent,
   CombatState,
-  MonsterStatblock
+  MonsterStatblock,
+  PlayerCharacter
 } from '../../../shared/types'
+import { parsePcConditions } from '../../../shared/partyMath'
 
 export type CombatMutation = CombatCommit
 
@@ -89,6 +91,110 @@ export function replaceCombatant(state: CombatState, next: Combatant): CombatSta
     ...state,
     combatants: state.combatants.map((c) => (c.id === next.id ? next : c)),
     updatedAt: isoNow()
+  }
+}
+
+function foldCombatantName(name: string): string {
+  return name.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()
+}
+
+/** Convert a full Družina PC row into a combat tracker combatant. */
+export function combatantFromPc(
+  pc: PlayerCharacter,
+  sortOrder: number,
+  id: string = crypto.randomUUID()
+): Combatant {
+  const maxHp = Math.max(1, Math.floor(pc.maxHp))
+  const hp = Math.max(0, Math.min(maxHp, Math.floor(pc.hp)))
+  const details = [
+    pc.className ? `${pc.className} ${pc.level}` : `level ${pc.level}`,
+    pc.player || ''
+  ].filter(Boolean)
+  return {
+    id,
+    pcId: pc.id,
+    kind: 'pc',
+    name: pc.name,
+    initiative: null,
+    dexMod: 0,
+    ac: pc.ac,
+    maxHp,
+    hp,
+    tempHp: 0,
+    conditions: parsePcConditions(pc.conditions),
+    concentration: null,
+    reactionUsed: false,
+    defeated: hp === 0,
+    note: details.join(' · '),
+    sortOrder
+  }
+}
+
+export interface PartyMergeResult {
+  state: CombatState
+  added: Combatant[]
+}
+
+/**
+ * Add missing Družina PCs to a combat. Existing combatants win even when they
+ * predate the pcId link — matching by folded PC name prevents duplicates.
+ */
+export function mergePartyCombatants(
+  state: CombatState,
+  pcs: PlayerCharacter[],
+  makeId: () => string = () => crypto.randomUUID(),
+  includePreviouslyLoaded = false
+): PartyMergeResult {
+  const pcsByName = new Map(pcs.map((pc) => [foldCombatantName(pc.name), pc]))
+  const existingIds = new Set(
+    state.combatants.map((c) => c.pcId).filter((id): id is number => id !== undefined)
+  )
+  const loadedIds = new Set(state.partyAutoLoadedIds ?? [])
+  let changed = false
+
+  // Backfill pcId on legacy PC combatants. Once linked, a deliberate removal can
+  // be remembered without blocking later additions of genuinely new party members.
+  const combatants = state.combatants.map((c) => {
+    if (c.kind !== 'pc') return c
+    const pc = c.pcId !== undefined
+      ? pcs.find((x) => x.id === c.pcId)
+      : pcsByName.get(foldCombatantName(c.name))
+    if (!pc) return c
+    loadedIds.add(pc.id)
+    if (c.pcId !== undefined || existingIds.has(pc.id)) return c
+    existingIds.add(pc.id)
+    changed = true
+    return { ...c, pcId: pc.id }
+  })
+
+  const existingNames = new Set(
+    combatants.filter((c) => c.kind === 'pc').map((c) => foldCombatantName(c.name))
+  )
+  const missing = pcs.filter((pc) =>
+    !existingIds.has(pc.id) &&
+    !existingNames.has(foldCombatantName(pc.name)) &&
+    (includePreviouslyLoaded || !loadedIds.has(pc.id))
+  )
+
+  let sortOrder = Math.max(-1, ...combatants.map((c) => c.sortOrder)) + 1
+  const added = missing.map((pc) => {
+    loadedIds.add(pc.id)
+    return combatantFromPc(pc, sortOrder++, makeId())
+  })
+  const autoLoadedIds = [...loadedIds].sort((a, b) => a - b)
+  const previousAutoLoadedIds = [...(state.partyAutoLoadedIds ?? [])].sort((a, b) => a - b)
+  const autoLoadedChanged = autoLoadedIds.length !== previousAutoLoadedIds.length ||
+    autoLoadedIds.some((id, i) => id !== previousAutoLoadedIds[i])
+
+  if (!changed && !added.length && !autoLoadedChanged) return { state, added: [] }
+  return {
+    state: {
+      ...state,
+      partyAutoLoadedIds: autoLoadedIds,
+      combatants: [...combatants, ...added],
+      updatedAt: isoNow()
+    },
+    added
   }
 }
 

@@ -35,7 +35,9 @@ import type {
   PlayerCharacter,
   AiApprovalRequest,
   AiWriteOperation,
-  AiWritePreview
+  AiWritePreview,
+  AssistantStatus,
+  TranscriptSegment
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -66,8 +68,10 @@ export interface DmApi {
   llmChat(
     messages: ChatMessage[],
     ctx?: { campaignId?: string | null; fileRel?: string | null },
-    model?: string
+    model?: string,
+    requestId?: string
   ): Promise<LlmResult>
+  onLlmToken(cb: (requestId: string, token: string) => void): () => void
   onAiApprovalRequest(cb: (request: AiApprovalRequest) => void): () => void
   respondAiApproval(id: string, approved: boolean): Promise<boolean>
   listAiWriteHistory(limit?: number): Promise<AiWriteOperation[]>
@@ -205,6 +209,17 @@ export interface DmApi {
   ): Promise<boolean>
   deleteDiceMacro(id: number): Promise<boolean>
   listAudio(campaign: string): Promise<AudioFile[]>
+  assistantStart(campaignId: string): Promise<{ ok: boolean; error?: string }>
+  assistantStop(): Promise<boolean>
+  assistantStatus(): Promise<AssistantStatus>
+  assistantSegments(
+    campaignId: string,
+    opts?: { sessionId?: number; limit?: number; sinceId?: number }
+  ): Promise<TranscriptSegment[]>
+  onAssistantSegment(
+    cb: (seg: { id: number; source: 'mic' | 'sys'; t0: number; t1: number; text: string; wall: string }) => void
+  ): () => void
+  onAssistantStatus(cb: (status: AssistantStatus) => void): () => void
 }
 
 declare global {

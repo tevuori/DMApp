@@ -14,6 +14,12 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [autoApprove, setAutoApprove] = useState(false)
   const [dryRun, setDryRun] = useState(false)
   const [snapshotKeep, setSnapshotKeep] = useState(20)
+  const [micDevice, setMicDevice] = useState('auto')
+  const [sysDevice, setSysDevice] = useState('auto')
+  const [pythonPath, setPythonPath] = useState('')
+  const [modelDir, setModelDir] = useState('')
+  const [vadModel, setVadModel] = useState('')
+  const [autoStart, setAutoStart] = useState(true)
   const [status, setStatus] = useState('')
 
   useEffect(() => {
@@ -25,14 +31,24 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setAutoApprove(s.aiSafety.autoApprove)
       setDryRun(s.aiSafety.dryRun)
       setSnapshotKeep(s.aiSafety.snapshotKeep)
+      setMicDevice(s.assistant?.micDevice ?? 'auto')
+      setSysDevice(s.assistant?.sysDevice ?? 'auto')
+      setPythonPath(s.assistant?.pythonPath ?? '')
+      setModelDir(s.assistant?.modelDir ?? '')
+      setVadModel(s.assistant?.vadModel ?? '')
+      setAutoStart(s.assistant?.autoStartWithSession ?? true)
     })
   }, [])
 
   const save = async (): Promise<void> => {
+    const cur = await window.api.getSettings()
     await window.api.saveSettings({
       workspaceRoot,
       llm: { baseUrl, model, apiKey: '' },
       aiSafety: { autoApprove, dryRun, snapshotKeep },
+      generation: cur.generation,
+      dungeonRevealer: cur.dungeonRevealer,
+      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
     setStatus('Uloženo.')
@@ -81,6 +97,41 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="sk-…"
             />
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>AI ucho (transcript)</legend>
+          <label className="field">
+            <span>Mikrofon — zařízení</span>
+            <input
+              value={micDevice}
+              onChange={(e) => setMicDevice(e.target.value)}
+              placeholder="auto / off / alsa_input…"
+            />
+          </label>
+          <label className="field">
+            <span>Systémový zvuk — zařízení</span>
+            <input
+              value={sysDevice}
+              onChange={(e) => setSysDevice(e.target.value)}
+              placeholder="auto / off / ….monitor"
+            />
+          </label>
+          <label className="field">
+            <span>Python (assistant venv)</span>
+            <input value={pythonPath} onChange={(e) => setPythonPath(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Adresář modelu</span>
+            <input value={modelDir} onChange={(e) => setModelDir(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Silero VAD model</span>
+            <input value={vadModel} onChange={(e) => setVadModel(e.target.value)} />
+          </label>
+          <label className="check-field">
+            <input type="checkbox" checked={autoStart} onChange={(e) => setAutoStart(e.target.checked)} />
+            spustit poslouchání automaticky při startu session timeru
           </label>
         </fieldset>
         <fieldset>

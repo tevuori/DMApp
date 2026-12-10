@@ -13,9 +13,9 @@ interface Props {
 }
 
 const KIND_ICON: Record<string, string> = {
-  markdown: '📄',
-  image: '🖼',
-  pdf: '📕',
+  markdown: 'MD',
+  image: 'IMG',
+  pdf: 'PDF',
   other: '·'
 }
 
@@ -80,6 +80,7 @@ export function Sidebar({
   const [scopeAll, setScopeAll] = useState(false)
   const [hits, setHits] = useState<{ camp: string; hit: LoreHit }[] | null>(null)
   const [searching, setSearching] = useState(false)
+  const [sidebarView, setSidebarView] = useState<'files' | 'toc'>('files')
 
   const campaign = campaigns.find((c) => c.id === activeCamp)
   const tree = useMemo(() => (campaign ? buildTree(campaign.id, campaign.files) : null), [campaign])
@@ -123,7 +124,8 @@ export function Sidebar({
           title={f.rel}
           onClick={() => onSelect(campaign!.id, f.rel)}
         >
-          {KIND_ICON[f.kind]} {f.name}
+          <span className={`file-kind kind-${f.kind}`}>{KIND_ICON[f.kind]}</span>
+          <span className="file-name">{f.name}</span>
         </button>
       ))
 
@@ -150,11 +152,23 @@ export function Sidebar({
     </div>
   )
 
+  const hasToc = !!meta && meta.headings.length > 0
+  const effectiveView = hasToc ? sidebarView : 'files'
+
   return (
     <aside className="sidebar">
-      <div className="sidebar-section">
+      <div className="sidebar-head">
+        <div className="app-brand">
+          <span className="brand-mark">d20</span>
+          <span className="brand-copy">
+            <strong>DMApp</strong>
+            <small>DM cockpit</small>
+          </span>
+        </div>
+        <label className="sidebar-label" htmlFor="campaign-select">Kampaň</label>
         <div className="camp-row">
           <select
+            id="campaign-select"
             className="camp-select"
             value={activeCamp ?? ''}
             onChange={(e) => onSelectCampaign(e.target.value)}
@@ -167,39 +181,84 @@ export function Sidebar({
           </select>
           {activeCamp && (
             <button
-              className="ghost"
+              type="button"
+              className="ghost gallery-button"
               title="Galerie map a obrázků kampaně"
               onClick={() => onOpenGallery(activeCamp)}
             >
-              🗺
+              🗺 Mapy
             </button>
           )}
         </div>
         <div className="search-row">
           <input
+            aria-label="Hledat v kampani"
             placeholder="Hledat v kampani…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && search()}
           />
-          <button onClick={search} disabled={searching || query.trim().length < 2}>
-            {searching ? '…' : '🔍'}
+          <button type="button" className="search-button" onClick={search} disabled={searching || query.trim().length < 2}>
+            {searching ? '…' : 'Hledat'}
           </button>
         </div>
-        <label className="search-scope">
-          <input
-            type="checkbox"
-            checked={scopeAll}
-            onChange={(e) => setScopeAll(e.target.checked)}
-          />
-          <span>všechny kampaně</span>
-        </label>
+        <div className="sidebar-options">
+          <label className="search-scope">
+            <input
+              type="checkbox"
+              checked={scopeAll}
+              onChange={(e) => setScopeAll(e.target.checked)}
+            />
+            <span>všechny kampaně</span>
+          </label>
+          <label className="search-scope">
+            <input
+              type="checkbox"
+              checked={showAll}
+              onChange={(e) => setShowAll(e.target.checked)}
+            />
+            <span>zobrazit obrázky</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="sidebar-nav" role="tablist" aria-label="Navigace dokumentů">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === 'files'}
+          className={effectiveView === 'files' ? 'active' : ''}
+          onClick={() => setSidebarView('files')}
+        >
+          Soubory
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === 'toc'}
+          className={effectiveView === 'toc' ? 'active' : ''}
+          onClick={() => setSidebarView('toc')}
+          disabled={!hasToc}
+          title={hasToc ? 'Obsah otevřeného dokumentu' : 'Obsah se zobrazí po otevření dokumentu'}
+        >
+          Obsah
+        </button>
+      </div>
+
+      <div className="sidebar-body">
         {hits && (
           <div className="search-results">
+            <div className="sidebar-results-head">
+              <h3>Výsledky hledání</h3>
+              <button type="button" className="ghost small-btn" onClick={() => setHits(null)}>
+                Zavřít
+              </button>
+            </div>
             {hits.length === 0 && <p className="muted small">Nic nenalezeno.</p>}
             {hits.map(({ camp, hit }, i) => (
               <button
                 key={i}
+                type="button"
                 className="lore-hit"
                 onClick={() => onSearchHit(camp, hit)}
                 title={`${hit.file}:${hit.line}`}
@@ -212,43 +271,29 @@ export function Sidebar({
                 <div className="lore-line">{hit.text}</div>
               </button>
             ))}
-            <button className="ghost small-btn" onClick={() => setHits(null)}>
-              ✕ zavřít výsledky
-            </button>
           </div>
         )}
-        {!hits && tree && (
-          <>
-            <label className="search-scope">
-              <input
-                type="checkbox"
-                checked={showAll}
-                onChange={(e) => setShowAll(e.target.checked)}
-              />
-              <span>i obrázky</span>
-            </label>
-            <div className="file-list">{renderTree(tree, 0)}</div>
-          </>
+        {!hits && effectiveView === 'files' && tree && (
+          <div className="file-list" role="tabpanel" aria-label="Soubory kampaně">{renderTree(tree, 0)}</div>
+        )}
+        {!hits && effectiveView === 'toc' && hasToc && (
+          <div className="toc" role="tabpanel" aria-label="Obsah dokumentu">
+            {meta!.headings.map((h, i) => (
+              <a
+                key={i}
+                className={`toc-item depth-${h.depth}`}
+                href={`#${h.anchor}`}
+                onClick={(e) => {
+                  e.preventDefault()
+                  document.getElementById(h.anchor)?.scrollIntoView({ behavior: 'smooth' })
+                }}
+              >
+                {h.text}
+              </a>
+            ))}
+          </div>
         )}
       </div>
-      {meta && meta.headings.length > 0 && (
-        <div className="sidebar-section toc">
-          <h3>Obsah</h3>
-          {meta.headings.map((h, i) => (
-            <a
-              key={i}
-              className={`toc-item depth-${h.depth}`}
-              href={`#${h.anchor}`}
-              onClick={(e) => {
-                e.preventDefault()
-                document.getElementById(h.anchor)?.scrollIntoView({ behavior: 'smooth' })
-              }}
-            >
-              {h.text}
-            </a>
-          ))}
-        </div>
-      )}
     </aside>
   )
 }

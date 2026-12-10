@@ -3,9 +3,11 @@ import { join } from 'path'
 import { getSettings } from './settings'
 import type { AssetKind, AssetPrompt, AssetScan } from '../shared/types'
 
-const ASSET_DIRS: AssetKind[] = ['maps', 'illustrations', 'portraits']
+const ASSET_DIRS: AssetKind[] = ['maps', 'illustrations', 'portraits', 'scenes', 'tokens']
 
 function kindOf(file: string): AssetKind {
+  if (file.startsWith('assets/scenes/')) return 'scenes'
+  if (file.startsWith('assets/tokens/')) return 'tokens'
   const dir = file.split('/')[0]
   return (ASSET_DIRS as string[]).includes(dir) ? (dir as AssetKind) : 'other'
 }
@@ -144,16 +146,21 @@ export function scanAssets(campaign: string): AssetScan {
   }
 
   const covered = new Set(scan.prompts.map((p) => p.file))
-  for (const dir of ASSET_DIRS) {
-    const dirAbs = join(root, dir)
-    if (!existsSync(dirAbs)) continue
-    for (const name of readdirSync(dirAbs)) {
-      const rel = `${dir}/${name}`
-      const full = join(dirAbs, name)
-      if (statSync(full).isFile() && /\.(png|jpe?g|webp)$/i.test(name) && !covered.has(rel)) {
+  const walk = (baseRel: string, absDir: string): void => {
+    if (!existsSync(absDir)) return
+    for (const name of readdirSync(absDir)) {
+      if (name.endsWith('.meta.json')) continue
+      const full = join(absDir, name)
+      const rel = baseRel ? `${baseRel}/${name}` : name
+      if (statSync(full).isDirectory()) {
+        walk(rel, full)
+      } else if (/\.(png|jpe?g|webp)$/i.test(name) && !covered.has(rel)) {
         scan.extraFiles.push(rel)
       }
     }
   }
+  for (const dir of ['maps', 'illustrations', 'portraits']) walk(dir, join(root, dir))
+  walk('assets', join(root, 'assets'))
+  scan.extraFiles.sort()
   return scan
 }

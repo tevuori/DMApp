@@ -1,8 +1,13 @@
-import { readFileSync } from 'fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { resolveInWorkspace } from './campaigns'
 import { searchLoreFts } from './loreIndex'
 import { insertAfterHeading } from './sections'
-import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
+import { fetchMonster, monsterToMarkdown, searchMonsterIndex, slugFromInput } from './aidedd'
+import { generateGeminiAsset, resolveCampaignAsset, type GeneratableAssetKind } from './geminiAssets'
+import { monsterStatblockSvg } from './monsterCard'
+import { getSettings } from './settings'
+import { exportMapToDungeonRevealer, updateDungeonRevealerTokens } from './dungeonRevealer'
 import {
   addCanon,
   addHook,
@@ -14,7 +19,12 @@ import {
   healPc,
   recordRoll,
   removePcCondition,
-  saveMonster
+  saveMonster,
+  updatePc,
+  listNpcs,
+  updateNpc,
+  listEntities,
+  updateEntity
 } from './db'
 import { guardedDocumentWrite, type AiApprovalFn, type GuardedWriteResult } from './aiSafety'
 import type { AiWritePreview } from '../shared/types'
@@ -185,6 +195,112 @@ export const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'search_monster_database',
+      description:
+        'Prohledá veřejnou databázi monster AIDEDD podle názvu, typu, velikosti, alignmentu nebo požadavku jako "undead cr 3". Vrací kandidáty se slugem, CR, AC, HP a zdrojem. Pro vložení konkrétního výsledku pak použij add_monster.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'hledaný popis monstra / část názvu / typ / CR' },
+          limit: { type: 'number', description: 'maximálně 20, default 8' }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_visual_asset',
+      description:
+        'Vygeneruje obrázek přes nastavenou Gemini pipeline, uloží ho do správné kategorie kampaně a zařadí do inventáře assetů. kind: map (battlemapa), scene (scénový obrázek/handout), illustration, portrait nebo token.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'lidský název assetu' },
+          prompt: { type: 'string', description: 'detailní anglický image prompt' },
+          kind: { type: 'string', description: 'map | scene | illustration | portrait | token' },
+          exportToDr: { type: 'boolean', description: 'true = rovnou nahrát do Dungeon Revealeru' }
+        },
+        required: ['title', 'prompt', 'kind']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'export_asset_to_dungeon_revealer',
+      description:
+        'Nahraje existovatelný campaign asset (typicky vygenerovanou mapu) do Dungeon Revealeru na VPS. Při shodném titulu mapu aktualizuje. tokensJson může obsahovat JSON pole tokenů: [{"x":100,"y":100,"label":"G1","color":"#3f7a35","radius":32,"visible":false,"movable":false,"imageTitle":"Goblin"}].',
+      parameters: {
+        type: 'object',
+        properties: {
+          file: { type: 'string', description: 'campaign-relativní cesta nebo cesta včetně campaignId' },
+          title: { type: 'string', description: 'název mapy v Dungeon Revealeru' },
+          grid: { type: 'boolean', description: 'battlemap grid, default true' },
+          tokensJson: { type: 'string', description: 'JSON pole tokenů; prázdné = beze změny tokenů' },
+          tokenImageFile: { type: 'string', description: 'volitelně token obrázek k nahrání' },
+          tokenImageTitle: { type: 'string', description: 'titulek token obrázku' }
+        },
+        required: ['file', 'title']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_dungeon_revealer_tokens',
+      description:
+        'Upraví tokeny na existující mapě v Dungeon Revealeru. mode replace smaže staré tokeny a vloží nové; append jen přidá. tokensJson je JSON pole jako u export_asset_to_dungeon_revealer.',
+      parameters: {
+        type: 'object',
+        properties: {
+          mapTitle: { type: 'string' },
+          tokensJson: { type: 'string' },
+          mode: { type: 'string', description: 'replace (default) nebo append' }
+        },
+        required: ['mapTitle', 'tokensJson']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_pc_stats',
+      description:
+        'Aktualizuje staty hráčské postavy: hp, maxHp, ac, level, percBonus, insBonus, invBonus, languages, className, player nebo notes. Pro rychlou poznámku použij notes.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pc: { type: 'string', description: 'jméno postavy (stačí část)' },
+          hp: { type: 'number' }, maxHp: { type: 'number' }, ac: { type: 'number' }, level: { type: 'number' },
+          percBonus: { type: 'number' }, insBonus: { type: 'number' }, invBonus: { type: 'number' },
+          languages: { type: 'string' }, className: { type: 'string' }, player: { type: 'string' }, notes: { type: 'string' }
+        },
+        required: ['pc']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_lore_note',
+      description:
+        'Rychle upraví lore poznámku NPC nebo entity. Mode append připne poznámku za stávající text; replace ji přepíše. Užitečné pro změny za běhu hry.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'jméno NPC/entity' },
+          note: { type: 'string' },
+          mode: { type: 'string', description: 'append (default) nebo replace' }
+        },
+        required: ['name', 'note']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'pc_condition',
       description:
         'Přidá nebo odebere stav/zranění hráčské postavy (např. "otrávená", "zlomená ruka").',
@@ -241,6 +357,27 @@ function writeOutcome(
   }
   actions.push('📝 žádná změna dokumentu')
   return 'Obsah by byl stejný — dokument se nezměnil.'
+}
+
+
+async function imageUrlToDataUrl(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 DMApp' } })
+    if (!res.ok) return null
+    const type = res.headers.get('content-type') || 'image/jpeg'
+    return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`
+  } catch { return null }
+}
+
+function saveMonsterCard(campaignId: string, m: Parameters<typeof monsterStatblockSvg>[0], imageData: string | null): string | null {
+  try {
+    const root = join(getSettings().workspaceRoot, campaignId)
+    const dir = join(root, 'assets', 'monsters')
+    mkdirSync(dir, { recursive: true })
+    const filename = `${m.slug}-statblock.svg`
+    writeFileSync(join(dir, filename), monsterStatblockSvg(m, imageData ?? undefined), 'utf-8')
+    return `assets/monsters/${filename}`
+  } catch { return null }
 }
 
 /** Execute one tool call. `actions` collects human-readable log lines. */
@@ -311,7 +448,22 @@ export async function execTool(
         if ('error' in m) return `AIDEDD fetch selhal: ${m.error}`
         saveMonster(m.slug, m.name, JSON.stringify(m))
       }
-      let md = monsterToMarkdown(m)
+      if (!m.imageUrl) {
+        const fresh = await fetchMonster(slug)
+        if (!('error' in fresh)) {
+          m = fresh
+          saveMonster(m.slug, m.name, JSON.stringify(m))
+        }
+      }
+      let visualMd = ''
+      if (ctx.campaignId) {
+        const imageData = m.imageUrl ? await imageUrlToDataUrl(m.imageUrl) : null
+        const cardRel = saveMonsterCard(ctx.campaignId, m, imageData)
+        if (cardRel) visualMd = `![${m.name} — kompletní statblock](${cardRel})
+
+`
+      }
+      let md = visualMd + monsterToMarkdown(m)
       const custom = str('heading')
       if (custom) md = md.replace(/^## .+$/m, `## ${custom} — AideDD 2014`)
       if (ctx.fileRel) {
@@ -407,6 +559,96 @@ export async function execTool(
       })
       actions.push(`🎲 ${count}d${sides} = ${total}`)
       return `Hod ${count}d${sides}${mod ? ` ${mod > 0 ? '+' : ''}${mod}` : ''}: ${detail} = **${total}**${label ? ` (${label})` : ''}`
+    }
+
+    case 'search_monster_database': {
+      const rows = await searchMonsterIndex(str('query'), Math.min(Number(args.limit) || 8, 20))
+      actions.push(`👹 AIDEDD search "${str('query')}" → ${rows.length} výsledků`)
+      if (!rows.length) return 'Nic nenalezeno.'
+      return rows.map((r) => `${r.name} — slug \`${r.slug}\`, CR ${r.cr}, ${r.size} ${r.type}, AC ${r.ac}, HP ${r.hp}, ${r.alignment}; zdroj: ${r.source}`).join('\n')
+    }
+
+    case 'generate_visual_asset': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const kind = str('kind') as GeneratableAssetKind
+      if (!['map', 'scene', 'illustration', 'portrait', 'token'].includes(kind)) return 'kind musí být map/scene/illustration/portrait/token.'
+      const result = await generateGeminiAsset({ campaignId: ctx.campaignId, title: str('title'), prompt: str('prompt'), kind })
+      if (!result.ok || !result.file) return `Generování selhalo: ${result.error}`
+      actions.push(`🖼 asset vygenerován: ${result.file}`)
+      let drNote = ''
+      if (args.exportToDr === true) {
+        const abs = resolveCampaignAsset(ctx.campaignId, result.file)
+        if (abs) {
+          try {
+            const dr = await exportMapToDungeonRevealer({ imagePath: abs, title: str('title'), grid: kind === 'map' })
+            drNote = ` Dungeon Revealer: ${dr.action} (${dr.mapId}).`
+            actions.push(`🗺 DR export: ${str('title')}`)
+          } catch (err) { drNote = ` Export do DR selhal: ${err}` }
+        }
+      }
+      const docRelative = result.file.startsWith(`${ctx.campaignId}/`) ? result.file.slice(ctx.campaignId.length + 1) : result.file
+      return `Asset vygenerován a zařazen do kategorie ${result.kind}: ${result.file}.${drNote}\nMARKDOWN_OBRÁZEK_PRO_DOKUMENT: ![${str('title')}](${docRelative})\nPOVINNÉ: Když tento asset zmiňuješ v markdown dokumentu, vždy vlož i tento skutečný image embed, ne jen textovou cestu.`
+    }
+
+    case 'export_asset_to_dungeon_revealer': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const abs = resolveCampaignAsset(ctx.campaignId, str('file'))
+      if (!abs) return `Asset "${str('file')}" nenalezen v kampani.`
+      let tokens
+      try { tokens = str('tokensJson') ? JSON.parse(str('tokensJson')) : undefined } catch { return 'tokensJson není validní JSON.' }
+      const tokenAbs = str('tokenImageFile') ? resolveCampaignAsset(ctx.campaignId, str('tokenImageFile')) : undefined
+      const result = await exportMapToDungeonRevealer({
+        imagePath: abs,
+        title: str('title'),
+        grid: args.grid !== false,
+        tokens,
+        tokenImagePath: tokenAbs ?? undefined,
+        tokenImageTitle: str('tokenImageTitle') || undefined
+      })
+      actions.push(`🗺 DR ${result.action}: ${str('title')}`)
+      return `Dungeon Revealer export hotový: ${result.action}, mapId ${result.mapId}, tokenů ${result.tokens}.`
+    }
+
+    case 'update_dungeon_revealer_tokens': {
+      let tokens
+      try { tokens = JSON.parse(str('tokensJson')) } catch { return 'tokensJson není validní JSON.' }
+      if (!Array.isArray(tokens)) return 'tokensJson musí být pole.'
+      const result = await updateDungeonRevealerTokens({ mapTitle: str('mapTitle'), tokens, mode: str('mode') === 'append' ? 'append' : 'replace' })
+      actions.push(`🎯 DR tokeny: ${str('mapTitle')} (${tokens.length})`)
+      return `Tokeny aktualizovány na mapě ${str('mapTitle')} (${result.tokens} tokenů).`
+    }
+
+    case 'update_pc_stats': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const pc = findPcByName(ctx.campaignId, str('pc'))
+      if (!pc) return `Postava "${str('pc')}" nenalezena v družině.`
+      const fields: Record<string, string | number> = {}
+      for (const key of ['hp','maxHp','ac','level','percBonus','insBonus','invBonus','languages','className','player','notes']) {
+        if (args[key] !== undefined) fields[key] = args[key] as string | number
+      }
+      if (!Object.keys(fields).length) return 'Nebylo zadáno žádné pole k aktualizaci.'
+      updatePc(pc.id, fields)
+      actions.push(`🧑‍🤝‍🧑 ${pc.name}: staty aktualizovány`)
+      return `${pc.name}: aktualizováno (${Object.keys(fields).join(', ')}).`
+    }
+
+    case 'update_lore_note': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const needle = str('name').toLowerCase()
+      const npc = listNpcs(ctx.campaignId).find((n) => n.name.toLowerCase().includes(needle))
+      const append = str('mode') !== 'replace'
+      if (npc) {
+        const note = append && npc.notes ? `${npc.notes}\n${str('note')}` : str('note')
+        updateNpc(npc.id, { notes: note })
+        actions.push(`📓 NPC ${npc.name}: poznámka aktualizována`)
+        return `NPC ${npc.name}: poznámka ${append ? 'doplněna' : 'přepsána'}.`
+      }
+      const entity = listEntities(ctx.campaignId).find((e) => e.name.toLowerCase().includes(needle))
+      if (!entity) return `NPC ani entita "${str('name')}" nenalezena.`
+      const note = append && entity.notes ? `${entity.notes}\n${str('note')}` : str('note')
+      updateEntity(entity.id, { notes: note })
+      actions.push(`📓 entita ${entity.name}: poznámka aktualizována`)
+      return `Entita ${entity.name}: poznámka ${append ? 'doplněna' : 'přepsána'}.`
     }
 
     case 'damage_pc':

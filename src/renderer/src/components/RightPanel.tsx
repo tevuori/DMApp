@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { DocMeta } from '../../../shared/types'
 import { DicePanel, type RollEntry } from './DicePanel'
 import { MonsterPanel } from './MonsterPanel'
@@ -13,8 +13,40 @@ import { CanonPanel } from './CanonPanel'
 import { PartyPanel } from './PartyPanel'
 import { EncounterPanel } from './EncounterPanel'
 import { AudioPanel } from './AudioPanel'
+import { AssistantPanel } from './AssistantPanel'
 
-export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat'
+export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat' | 'assistant'
+
+type TabGroupId = 'table' | 'characters' | 'campaign' | 'media'
+
+interface TabDef {
+  label: string
+  description: string
+}
+
+const TAB_DEFS: Record<RightTab, TabDef> = {
+  session: { label: 'Session', description: 'timer, checklist a live log' },
+  combat: { label: 'Boj', description: 'iniciativa, HP a akce' },
+  encounter: { label: 'Obtížnost', description: 'obtížnost a varianty encounterů' },
+  dice: { label: 'Kostky', description: 'hody, makra a historie' },
+  monster: { label: 'Monstra', description: 'statblocky a import monster' },
+  npc: { label: 'NPC', description: 'postavy, vztahy a poznámky' },
+  party: { label: 'Družina', description: 'hráčské postavy, HP a inventář' },
+  entity: { label: 'Entity', description: 'místa, frakce, artefakty a zmínky' },
+  canon: { label: 'Kanon', description: 'fakty, návrhy a timeline změn' },
+  loot: { label: 'Loot', description: 'předměty, držitelé a stavy' },
+  assets: { label: 'Assety', description: 'obrázky, prompty a stav inventáře' },
+  audio: { label: 'Audio', description: 'soundtracky a lokální ambient' },
+  chat: { label: 'AI chat', description: 'asistent s kontextem dokumentu' },
+  assistant: { label: 'AI ucho', description: 'živý transcript hry — jen pro DM' }
+}
+
+const TAB_GROUPS: { id: TabGroupId; label: string; tabs: RightTab[] }[] = [
+  { id: 'table', label: 'Stůl', tabs: ['session', 'combat', 'encounter', 'dice', 'assistant'] },
+  { id: 'characters', label: 'Postavy', tabs: ['party', 'npc', 'monster'] },
+  { id: 'campaign', label: 'Kampaň', tabs: ['entity', 'canon', 'loot'] },
+  { id: 'media', label: 'Média/AI', tabs: ['assets', 'audio', 'chat'] }
+]
 
 interface Props {
   campaignId: string | null
@@ -38,37 +70,74 @@ interface Props {
 
 export function RightPanel(props: Props): React.JSX.Element {
   const tab = props.activeTab
+  const [panelWidth, setPanelWidth] = useState(() => Number(localStorage.getItem('dmapp.rightPanelWidth')) || 348)
+  const beginResize = (event: React.MouseEvent): void => {
+    event.preventDefault()
+    const move = (e: MouseEvent): void => {
+      const width = Math.max(300, Math.min(720, window.innerWidth - e.clientX))
+      setPanelWidth(width)
+      localStorage.setItem('dmapp.rightPanelWidth', String(width))
+    }
+    const up = (): void => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
 
   // klik na zvýrazněnou entitu v dokumentu → přepni na entity tab
   useEffect(() => {
     if (props.focusEntity) props.onTabChange('entity')
-  }, [props.focusEntity, props])
+  }, [props.focusEntity, props.onTabChange])
+  const activeGroup = TAB_GROUPS.find((group) => group.tabs.includes(tab)) ?? TAB_GROUPS[0]
+  const [lastTabs, setLastTabs] = useState<Partial<Record<TabGroupId, RightTab>>>({})
+
+  useEffect(() => {
+    setLastTabs((prev) =>
+      prev[activeGroup.id] === tab ? prev : { ...prev, [activeGroup.id]: tab }
+    )
+  }, [activeGroup.id, tab])
+
   return (
-    <aside className="right-panel">
-      <div className="tab-bar">
-        {(
-          [
-            ['session', '⏱'],
-            ['combat', '⚔'],
-            ['encounter', '⚖'],
-            ['dice', '🎲'],
-            ['monster', '👹'],
-            ['npc', '👤'],
-            ['party', '🧝'],
-            ['entity', '🏷'],
-            ['canon', '📜'],
-            ['loot', '🎒'],
-            ['assets', '🖼'],
-            ['audio', '🎵'],
-            ['chat', '✨']
-          ] as [RightTab, string][]
-        ).map(([t, icon]) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => props.onTabChange(t)} title={t}>
-            {icon}
-          </button>
-        ))}
-      </div>
-      <div className="tab-content">
+    <aside className="right-panel" style={{ width: panelWidth, minWidth: panelWidth }}>
+      <div className="panel-resize-handle" onMouseDown={beginResize} title="Táhni pro změnu šířky panelu" />
+      <nav className="panel-nav" aria-label="Herní nástroje">
+        <div className="panel-group-row" aria-label="Skupiny nástrojů">
+          {TAB_GROUPS.map((group) => (
+            <button
+              key={group.id}
+              type="button"
+              className={`panel-group ${group.id === activeGroup.id ? 'active' : ''}`}
+              onClick={() => props.onTabChange(lastTabs[group.id] ?? group.tabs[0])}
+              title={group.tabs.map((t) => TAB_DEFS[t].label).join(' · ')}
+            >
+              {group.label}
+            </button>
+          ))}
+        </div>
+        <div className="panel-tab-row" role="tablist" aria-label={`Nástroje: ${activeGroup.label}`}>
+          {activeGroup.tabs.map((t) => {
+            const def = TAB_DEFS[t]
+            return (
+              <button
+                key={t}
+                id={`right-tab-${t}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                aria-controls="right-tabpanel"
+                className={`panel-tab ${tab === t ? 'active' : ''}`}
+                onClick={() => props.onTabChange(t)}
+                title={def.description}
+              >
+                <span>{def.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
+      <div className="tab-content" id="right-tabpanel" role="tabpanel" aria-labelledby={`right-tab-${tab}`}>
         {tab === 'session' && (
           <SessionPanel
             campaignId={props.campaignId}
@@ -142,6 +211,7 @@ export function RightPanel(props: Props): React.JSX.Element {
         {tab === 'audio' && (
           <AudioPanel campaignId={props.campaignId} docContent={props.docContent} />
         )}
+        {tab === 'assistant' && <AssistantPanel campaignId={props.campaignId} />}
         {tab === 'chat' && (
           <ChatPanel
             campaignId={props.campaignId}

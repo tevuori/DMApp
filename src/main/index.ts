@@ -5,6 +5,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpc } from './ipc'
 import { getSettings } from './settings'
 import { getDb } from './db'
+import { disposeAssistant } from './assistant/sidecar'
 
 // serve workspace files (images, pdf) to renderer via dfile://local/<abs-path>
 protocol.registerSchemesAsPrivileged([
@@ -75,21 +76,25 @@ function createWindow(): void {
                 imgs[0].scrollIntoView()
                 await new Promise(res => setTimeout(res, 1200))
               }
-              const tabs = [...document.querySelectorAll('button')].filter(b => ['👹','👤','🖼'].includes(b.textContent.trim()))
+              const clickRightTab = async (groupIndex, tabId) => {
+                document.querySelectorAll('.panel-group')[groupIndex]?.click()
+                await new Promise(r=>setTimeout(r,100))
+                document.getElementById('right-tab-' + tabId)?.click()
+                await new Promise(r=>setTimeout(r,500))
+              }
               const doc = {}, lib = {}
-              if (tabs[0]) { tabs[0].click(); await new Promise(r=>setTimeout(r,500))
-                doc.mon = [...document.querySelectorAll('.monster-saved .chip')].map(c=>c.textContent) }
-              if (tabs[1]) { tabs[1].click(); await new Promise(r=>setTimeout(r,500))
-                doc.npc = [...document.querySelectorAll('.npc-row')].map(c=>c.textContent.slice(0,40))
-                const first = document.querySelector('.npc-click'); first?.dispatchEvent(new MouseEvent('click', {bubbles:true}))
-                await new Promise(r=>setTimeout(r,1200))
-                doc.npcDetail = document.querySelector('.npc-detail')?.textContent.slice(0,300)
-                doc.loreHits = document.querySelectorAll('.lore-hit').length }
-              if (tabs[2]) { tabs[2].click(); await new Promise(r=>setTimeout(r,700))
-                doc.assets = [...document.querySelectorAll('.asset-head')].slice(0,50).map(c=>c.textContent.slice(0,45))
-                doc.assetCount = document.querySelector('.asset-progress span')?.textContent;
-                [...document.querySelectorAll('button')].find(b => b.textContent.trim()==='⏱')?.click()
-                await new Promise(r=>setTimeout(r,400)) }
+              await clickRightTab(1, 'monster')
+              doc.mon = [...document.querySelectorAll('.monster-saved .chip')].map(c=>c.textContent)
+              await clickRightTab(1, 'npc')
+              doc.npc = [...document.querySelectorAll('.npc-row')].map(c=>c.textContent.slice(0,40))
+              const first = document.querySelector('.npc-click'); first?.dispatchEvent(new MouseEvent('click', {bubbles:true}))
+              await new Promise(r=>setTimeout(r,1200))
+              doc.npcDetail = document.querySelector('.npc-detail')?.textContent.slice(0,300)
+              doc.loreHits = document.querySelectorAll('.lore-hit').length
+              await clickRightTab(3, 'assets')
+              doc.assets = [...document.querySelectorAll('.asset-head')].slice(0,50).map(c=>c.textContent.slice(0,45))
+              doc.assetCount = document.querySelector('.asset-progress span')?.textContent
+              await clickRightTab(0, 'session')
               doc.scenes = [...document.querySelectorAll('.check-row')].slice(0,15).map(r=>r.textContent.slice(0,80))
               doc.pace = document.querySelector('.pace-row')?.textContent
               return JSON.stringify({files:document.querySelectorAll(".file-item").length,camps:document.querySelectorAll(".campaign-name").length,title:document.querySelector(".doc-title")?.textContent,imgs:imgs.slice(0,4).map(i=>i.naturalWidth+"x"+i.naturalHeight),probe,...doc})
@@ -135,4 +140,9 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', () => {
+  // no restarts — the python sidecar must not outlive the app
+  disposeAssistant()
 })
