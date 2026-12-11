@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, TranscriptSegment } from '../../../shared/types'
+import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
 
 interface Props {
   campaignId: string | null
@@ -53,6 +53,10 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const [hintBusy, setHintBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [continuous, setContinuous] = useState<ContinuousState | null>(null)
+  const [corrections, setCorrections] = useState<TranscriptCorrection[] | null>(null)
+  const [corrOpen, setCorrOpen] = useState(false)
+  const [corrFrom, setCorrFrom] = useState('')
+  const [corrTo, setCorrTo] = useState('')
   const feedRef = useRef<HTMLDivElement>(null)
 
   // initial status + history
@@ -144,6 +148,33 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       await new Promise((r) => setTimeout(r, 800))
       await window.api.assistantStart(campaignId)
     }
+  }
+
+  const loadCorrections = (): void => {
+    if (!campaignId) return
+    window.api.assistantCorrections(campaignId).then(setCorrections).catch(() => setCorrections([]))
+  }
+
+  const toggleCorrections = (): void => {
+    const next = !corrOpen
+    setCorrOpen(next)
+    if (next) loadCorrections()
+  }
+
+  const addCorrection = (): void => {
+    if (!campaignId || !corrFrom.trim() || !corrTo.trim()) return
+    window.api
+      .assistantCorrectionAdd(campaignId, corrFrom.trim(), corrTo.trim())
+      .then(() => {
+        setCorrFrom('')
+        setCorrTo('')
+        loadCorrections()
+      })
+      .catch(() => {})
+  }
+
+  const deleteCorrection = (id: number): void => {
+    window.api.assistantCorrectionDelete(id).then(() => loadCorrections()).catch(() => {})
   }
 
   const toggleContinuous = async (): Promise<void> => {
@@ -277,6 +308,60 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
               {' · '}{(continuous.budgetUsed / 1000).toFixed(1)}k/{Math.round(continuous.budgetCap / 1000)}k tok
               {continuous.memoryChars > 0 && ` · 🧠 ${(continuous.memoryChars / 1000).toFixed(1)}k`}
             </span>
+          )}
+        </div>
+      )}
+      {campaignId && (
+        <div className="assistant-corrections">
+          <button
+            type="button"
+            className="assistant-corr-toggle muted"
+            title="Korekce přepisu vlastních jmen — jak ASR slyší → jak se jméno píše. Auto řádky nasbírala korekční vrstva, ruční můžeš přidat pro tvrdé přeslechy."
+            onClick={toggleCorrections}
+          >
+            🔤 korekce přepisu {corrOpen ? '▴' : '▾'}
+          </button>
+          {corrOpen && (
+            <div className="assistant-corr-body">
+              {(corrections ?? []).length === 0 && (
+                <p className="muted assistant-corr-empty">
+                  Zatím žádné korekce. Jakmile asistent uslyší jméno entity podobné přeslechu
+                  („Pan Marek“ místo „Mirek“), objeví se tu automaticky.
+                </p>
+              )}
+              {(corrections ?? []).map((c) => (
+                <div key={c.id} className="assistant-corr-row">
+                  <span className="assistant-corr-from">{c.mishearing_fold}</span>
+                  <span className="muted">→</span>
+                  <span className="assistant-corr-to">{c.canonical}</span>
+                  <span className="muted assistant-corr-meta">
+                    {c.source === 'auto' ? `auto ·${c.count}×` : 'ruční'}
+                  </span>
+                  <button type="button" title="Smazat korekci" onClick={() => deleteCorrection(c.id)}>
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <div className="assistant-corr-add">
+                <input
+                  value={corrFrom}
+                  onChange={(e) => setCorrFrom(e.target.value)}
+                  placeholder="jak to slyší (paj)"
+                />
+                <span className="muted">→</span>
+                <input
+                  value={corrTo}
+                  onChange={(e) => setCorrTo(e.target.value)}
+                  placeholder="správně (Kael)"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') addCorrection()
+                  }}
+                />
+                <button type="button" disabled={!corrFrom.trim() || !corrTo.trim()} onClick={addCorrection}>
+                  +
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}

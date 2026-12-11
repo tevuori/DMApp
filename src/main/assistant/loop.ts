@@ -211,7 +211,8 @@ async function runTick(): Promise<void> {
       canonFacts: canon,
       pcs: listPcs(state.campaignId),
       combat,
-      hooks: listHooks(state.campaignId)
+      hooks: listHooks(state.campaignId),
+      experimentActions: settings.experimentActions
     })
     const messages: ChatMessage[] = [
       { role: 'system', content: system },

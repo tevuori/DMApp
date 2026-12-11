@@ -23,6 +23,8 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [tickIntervalSec, setTickIntervalSec] = useState(75)
   const [tickBudgetTokens, setTickBudgetTokens] = useState(500000)
   const [tickModel, setTickModel] = useState('')
+  const [experimentActions, setExperimentActions] = useState(false)
+  const [health, setHealth] = useState<{ label: string; ok: boolean; detail: string }[] | null>(null)
   const [status, setStatus] = useState('')
 
   useEffect(() => {
@@ -43,6 +45,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setTickIntervalSec(s.assistant?.tickIntervalSec ?? 75)
       setTickBudgetTokens(s.assistant?.tickBudgetTokens ?? 500000)
       setTickModel(s.assistant?.tickModel ?? '')
+      setExperimentActions(s.assistant?.experimentActions ?? false)
     })
   }, [])
 
@@ -54,12 +57,24 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       aiSafety: { autoApprove, dryRun, snapshotKeep },
       generation: cur.generation,
       dungeonRevealer: cur.dungeonRevealer,
-      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel },
+      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel, experimentActions },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
     setStatus('Uloženo.')
     onSaved()
     setTimeout(onClose, 400)
+  }
+
+  const runHealth = async (): Promise<void> => {
+    setHealth(null)
+    setStatus('Kontroluji instalaci…')
+    try {
+      const items = await window.api.assistantHealth()
+      setHealth(items)
+      setStatus(items.every((i) => i.ok) ? 'Instalace v pořádku.' : 'Některé komponenty chybí — viz níže.')
+    } catch {
+      setStatus('Kontrola selhala.')
+    }
   }
 
   const testKey = async (): Promise<void> => {
@@ -163,6 +178,25 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
             <span>Model pro kontinuální scany (prázdné = hlavní model; sem patří levný/lokální)</span>
             <input value={tickModel} onChange={(e) => setTickModel(e.target.value)} placeholder="např. gpt-5-nano nebo lokální gemma" />
           </label>
+          <label className="check-field" title="Experiment: scan hlásí deklarované herní akce (útok, pohyb, kouzlo) s pravidlovými poznámkami. Může občas šumět.">
+            <input type="checkbox" checked={experimentActions} onChange={(e) => setExperimentActions(e.target.checked)} />
+            experiment: detekce herních akcí z transcriptu
+          </label>
+          <div className="health-check">
+            <button type="button" className="ghost" onClick={runHealth}>
+              Ověřit instalaci sidecaru
+            </button>
+            {health && (
+              <ul className="health-list">
+                {health.map((h) => (
+                  <li key={h.label} className={h.ok ? 'health-ok' : 'health-bad'} title={h.detail}>
+                    {h.ok ? '✓' : '✗'} {h.label}
+                    {!h.ok && <span className="muted"> — {h.detail}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </fieldset>
         <fieldset>
           <legend>Bezpečnost AI zápisů</legend>

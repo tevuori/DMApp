@@ -1,9 +1,17 @@
 import { app } from 'electron'
-import { spawn, type ChildProcess } from 'child_process'
+import { spawn, spawnSync, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { getSettings } from '../settings'
-import { getActiveSession, insertTranscriptSegment } from '../db'
+import {
+  foldText,
+  getActiveSession,
+  insertTranscriptSegment,
+  listEntities,
+  listTranscriptCorrections,
+  upsertTranscriptCorrection
+} from '../db'
+import { buildEntityIndex, correctTranscriptText, isEchoDuplicate } from './correct'
 import type { AssistantStatus, TranscriptSource } from '../../shared/types'
 
 /**
@@ -45,6 +53,8 @@ let stopping = false
 let restartAttempts = 0
 let restartTimer: ReturnType<typeof setTimeout> | null = null
 let campaign: string | null = null
+/** recent sys segments for echo dedup of the mic channel (audio-time window) */
+const recentSys: { text: string; t1: number }[] = []
 
 const status: AssistantStatus = {
   state: 'off',
@@ -209,29 +219,66 @@ function handleLine(line: string): void {
     return
   }
   if (msg.type === 'segment') {
-    const text = String(msg.text ?? '').trim()
+    let text = String(msg.text ?? '').trim()
     if (!text) return
     const session = getActiveSession()
     const camp = session?.campaign ?? campaign
     if (!camp) return
+    const source: TranscriptSource = msg.source === 'mic' ? 'mic' : 'sys'
+    const t0 = Number(msg.t0) || 0
+    const t1 = Number(msg.t1) || 0
+    const wall = String(msg.wall ?? '')
+
+    // echo dedup: the mic acoustically hears what the sys channel already
+    // transcribed digitally — drop the strictly worse copy (generous time
+    // window; the two capture clocks can skew by a second or two)
+    if (source === 'mic') {
+      const windowed = recentSys.filter((s) => Math.abs(s.t1 - t1) <= 10).map((s) => s.text)
+      if (windowed.length > 0 && isEchoDuplicate(text, windowed, foldText)) return
+    } else {
+      recentSys.push({ text, t1 })
+      if (recentSys.length > 30) recentSys.splice(0, recentSys.length - 30)
+    }
+
+    // entity-aware correction: fix ASR-mangled proper nouns against the
+    // campaign's entities/aliases; recurring mishearings seed the exact map
+    try {
+      const entities = buildEntityIndex(
+        listEntities(camp).map((e) => ({ name: e.name, aliases: e.aliases })),
+        foldText
+      )
+      if (entities.length > 0) {
+        const mapRows = listTranscriptCorrections(camp)
+        const result = correctTranscriptText(
+          text,
+          entities,
+          mapRows.map((r) => ({ mishearingFold: r.mishearing_fold, canonical: r.canonical })),
+          foldText
+        )
+        if (result.hits.length > 0) {
+          text = result.text
+          for (const hit of result.hits) {
+            if (!hit.fromMap) {
+              upsertTranscriptCorrection(camp, foldText(hit.original.replace(/^[\p{P}]+|[\p{P}]+$/gu, '')), hit.entity, 'auto')
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.log('[stt-sidecar] correction failed (continuing raw):', err)
+    }
+
     try {
       const id = insertTranscriptSegment({
         session_id: session?.id ?? null,
         campaign: camp,
-        source: msg.source === 'mic' ? 'mic' : 'sys',
-        t0: Number(msg.t0) || 0,
-        t1: Number(msg.t1) || 0,
+        source,
+        t0,
+        t1,
         text,
-        wall: String(msg.wall ?? '')
+        wall
       })
-      listener.onSegment({
-        id,
-        source: msg.source === 'mic' ? 'mic' : 'sys',
-        t0: Number(msg.t0) || 0,
-        t1: Number(msg.t1) || 0,
-        text,
-        wall: String(msg.wall ?? '')
-      })
+      listener.onSegment({ id, source, t0, t1, text, wall })
     } catch (err) {
       console.log('[stt-sidecar] segment insert failed:', err)
     }
@@ -261,6 +308,68 @@ export function stopAssistant(): void {
     status.error = undefined
     status.sources = { mic: 'off', sys: 'off' }
   }
+}
+
+/** verify the python/model/audio prerequisites — surfaced in Settings as a health check */
+export function assistantHealthCheck(): { label: string; ok: boolean; detail: string }[] {
+  const cfg = getSettings().assistant
+  const items: { label: string; ok: boolean; detail: string }[] = []
+
+  const pythonOk = existsSync(cfg.pythonPath)
+  items.push({
+    label: 'Python sidecar (venv)',
+    ok: pythonOk,
+    detail: pythonOk ? cfg.pythonPath : `nenalezen: ${cfg.pythonPath} — spusť assistant/setup.sh`
+  })
+
+  const script = sidecarScriptPath()
+  const scriptOk = existsSync(script)
+  items.push({
+    label: 'Sidecar script',
+    ok: scriptOk,
+    detail: scriptOk ? script : 'assistant/stt_sidecar.py nenalezen'
+  })
+
+  const modelFiles = ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']
+  const missing = modelFiles.filter((f) => !existsSync(join(cfg.modelDir, f)))
+  items.push({
+    label: 'Parakeet model (int8)',
+    ok: missing.length === 0,
+    detail:
+      missing.length === 0
+        ? cfg.modelDir
+        : `chybí ${missing.join(', ')} v ${cfg.modelDir} — spusť assistant/setup.sh`
+  })
+
+  const vadOk = existsSync(cfg.vadModel)
+  items.push({
+    label: 'Silero VAD model',
+    ok: vadOk,
+    detail: vadOk ? cfg.vadModel : `nenalezen: ${cfg.vadModel} — spusť assistant/setup.sh`
+  })
+
+  const parec = spawnSync('which', ['parec'], { encoding: 'utf-8' })
+  const parecOk = parec.status === 0
+  items.push({
+    label: 'parec (PipeWire capture)',
+    ok: parecOk,
+    detail: parecOk ? parec.stdout.trim() : 'nenalezen — nainstaluj pipewire-utils'
+  })
+
+  // python deps sanity: can the venv import onnxruntime?
+  if (pythonOk) {
+    const probe = spawnSync(cfg.pythonPath, ['-c', 'import sherpa_onnx, numpy'], {
+      encoding: 'utf-8',
+      timeout: 10000
+    })
+    items.push({
+      label: 'Python závislosti (sherpa-onnx)',
+      ok: probe.status === 0,
+      detail: probe.status === 0 ? 'ok' : `import selhal — spusť assistant/setup.sh`
+    })
+  }
+
+  return items
 }
 
 /** app shutdown hook — kill the sidecar without restart logic */

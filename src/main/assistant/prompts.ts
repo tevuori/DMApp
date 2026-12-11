@@ -254,6 +254,8 @@ export interface TickContextInput {
   pcs: PlayerCharacter[]
   combat: CombatState | null
   hooks: Hook[]
+  /** opt-in experiment: detect declared game actions and annotate with rules */
+  experimentActions?: boolean
 }
 
 /** assemble the continuous-scan tick messages. Pure. */
@@ -269,6 +271,11 @@ PRAVIDLA:
 - "npcs": max 2, jen skutečná vlastní jména postav poprvé zjevená ve hře (ne rasy, ne typy monster). Pozor na chyby přepisu — zapiš jméno v nejpravděpodobnější podobě. Obvykle prázdné.
 - Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.`
   ]
+  if (input.experimentActions) {
+    sysParts.push(
+      `EXPERIMENT — detekce herních akcí: když hráč v transcriptu deklaruje mechanicky relevantní akci (útok, pohyb v boji, kouzlo, speciální manévr), přidej hint kind "auto" s pravidlovou poznámkou — např. opportunity attack u odchodu z dosahu, advantage/disadvantage podmínky, koncentrace u kouzla. Stále max 2 hinty celkem a jen u skutečně deklarovaných akcí — nikdy si akce nedomýšlej.`
+    )
+  }
   if (input.canonFacts.length) {
     sysParts.push(`KANON — potvrzené fakty (nerozporovat, nehlásit znovu jako nové):\n${input.canonFacts.join('\n')}`)
   }

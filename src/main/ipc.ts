@@ -82,9 +82,15 @@ import {
   setAssistantHintStatus
 ,
   getSessionMemory
-} from './db'
+,
+  listTranscriptCorrections,
+  upsertTranscriptCorrection,
+  deleteTranscriptCorrection,
+  foldText} from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
-import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant } from './assistant/sidecar'
+import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant ,
+  assistantHealthCheck
+} from './assistant/sidecar'
 import { generateHint } from './assistant/brain'
 import { continuousState, initContinuousLoop, reconcileContinuousLoop } from './assistant/loop'
 import { scanAssets } from './assets'
@@ -167,7 +173,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         tickIntervalSec: next.assistant?.tickIntervalSec ?? cur.assistant.tickIntervalSec,
         tickBudgetTokens: next.assistant?.tickBudgetTokens ?? cur.assistant.tickBudgetTokens,
         tickModel: next.assistant?.tickModel ?? cur.assistant.tickModel,
-        memoryTickInterval: next.assistant?.memoryTickInterval ?? cur.assistant.memoryTickInterval
+        memoryTickInterval: next.assistant?.memoryTickInterval ?? cur.assistant.memoryTickInterval,
+        experimentActions: next.assistant?.experimentActions ?? cur.assistant.experimentActions
       }
     }
     saveSettings(merged)
@@ -712,6 +719,21 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   // --- continuous loop (phase 3) ---
   initContinuousLoop(getWindow)
   reconcileContinuousLoop() // a session may already be active when the app starts
+  ipcMain.handle('assistant:corrections', (_e, campaignId: string) => listTranscriptCorrections(campaignId))
+  ipcMain.handle(
+    'assistant:correctionAdd',
+    (_e, campaignId: string, mishearing: string, canonical: string) => {
+      const mf = foldText(mishearing)
+      if (!mf || !canonical.trim()) return false
+      upsertTranscriptCorrection(campaignId, mf, canonical.trim(), 'manual')
+      return true
+    }
+  )
+  ipcMain.handle('assistant:correctionDelete', (_e, id: number) => {
+    deleteTranscriptCorrection(id)
+    return true
+  })
+  ipcMain.handle('assistant:health', () => assistantHealthCheck())
   ipcMain.handle('assistant:continuous', () => continuousState())
   ipcMain.handle('assistant:memory', (_e, sessionId?: number) => {
     const id = sessionId ?? getActiveSession()?.id

@@ -284,7 +284,44 @@ implementovat konzervativně (4+ min ticha + aktivní hra) jako opt-in.
    session, ts).
 6. Debrief recap prompt obohatit o transcript summary → přesnější recap.
 
-### Fáze 4 — Czech D&D korekce + polish
+### Fáze 4 — Czech D&D korekce + polish — **HOTOVO ✅ (2026-12-11)**
+
+**Stav implementace** (verifikováno integračními testy s reálným ASR):
+
+1. ✅ Entity-aware korekce — `src/main/assistant/correct.ts` (pure) zapojená
+   přímo do ingestu segmentů v sidecar.ts. Fold-text fuzzy match tokenů proti
+   `entity`+`entity_alias`; nálezy se auto-seedují do tabulky
+   `transcript_correction` (auditovatelná, uživatelsky rozšiřitelná/mazatelná
+   mapa v panelu 🎙 AI ucho → „🔤 korekce přepisu").
+   **Klíčový designový objev z testů**: české skloňování vs. přeslechy —
+   inflektované tvary se liší na KONCI slova, přeslechy uprostřed. Prefix-guard
+   (rozdíly jen v posledních 1–2 znacích ⇒ necháme být) zabraňuje přepisování
+   validních tvarů („do Bělosedla" zůstane). Limity: fuzzy jen pro len≥4,
+   lowercase tokeny jen dist≤1, radikální přeslechy („Paj" místo „Kael") řeší
+   jen ruční mapa. Náhrada je nominativum — gramatický pád se neohýbá
+   (vědomý tradeoff, čitelnost a entity-linkage vítězí).
+   Důkaz: „Pan Marek"→„Mirek", „Kapitán Merek"→„Mirek" v uložených segmentech,
+   mapa auto-seedla obě varianty.
+2. ✅ Echo dedup — mic kopie sys řeči (akustický přeslech reproduktorů) se
+   zahazuje při token-overlapu ≥0.6 v časovém okně ±10 s; sys je digitálně
+   čistší. Unit-testováno; v reálu aktivní jen při současné aktivitě obou kanálů.
+3. ⏸️ Diarizace in-person (pyannote) — nadále záměrně v2.
+4. ✅ Packaging — `assistant/setup.sh` reprodukovatelné; health-check
+   „Ověřit instalaci sidecaru" v Nastavení (venv/script/model/VAD/parec/
+   python-deps, 6/6 zelených v reálné instalaci).
+5. ✅ Pravidlové vyhledávání — **infrastruktura už existuje**: `refreshLoreIndex`
+   indexuje všechny md v kampani (hloubka 3) do FTS5 a `search_lore` tool je
+   dostupný v každém agentním hintu. Stačí mít pravidla/homebrew jako markdown
+   v adresáři kampaně. Limite: PDF se neindexuje (dokumentováno, extract zatím
+   neimplementován). Pozor na 2014 vs 2024 mix — indexuje se, co je ve složce.
+6. ✅ Experiment: detekce herních akcí — opt-in checkbox v Nastavení
+   („experiment: detekce herních akcí"), rozšiřuje tick prompt o pravidlové
+   poznámky k deklarovaným akcím. Nikdy auto-applied, combat ground truth
+   zůstává manuální tracker.
+
+---
+
+### Fáze 4 — původní specifikace (historie)
 
 1. Entity-aware korekce transcriptu: fold-text fuzzy match proti
    `entity`+`entity_alias` (foldText už je v db.ts) + rozšiřitelná mapa

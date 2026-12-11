@@ -35,7 +35,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     tickIntervalSec: 75,
     tickBudgetTokens: 500000,
     tickModel: '',
-    memoryTickInterval: 10
+    memoryTickInterval: 10,
+    experimentActions: false
   }
 }
 

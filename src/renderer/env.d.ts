@@ -43,7 +43,9 @@ import type {
   AssistantHintKind,
   AssistantHintStatus
 ,
-  ContinuousState
+  ContinuousState,
+  TranscriptCorrection,
+  AssistantHealthItem
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -236,7 +238,11 @@ export interface DmApi {
   assistantHintStatus(id: number, status: AssistantHintStatus): Promise<boolean>
   onAssistantHint(cb: (hint: AssistantHint) => void): () => void
   onAssistantHintBusy(cb: (busy: boolean) => void): () => void
-  assistantContinuous(): Promise<ContinuousState>
+    assistantCorrections: (campaignId: string) => Promise<TranscriptCorrection[]>
+  assistantCorrectionAdd: (campaignId: string, mishearing: string, canonical: string) => Promise<boolean>
+  assistantCorrectionDelete: (id: number) => Promise<boolean>
+  assistantHealth: () => Promise<AssistantHealthItem[]>
+assistantContinuous(): Promise<ContinuousState>
   assistantMemory(sessionId?: number): Promise<string>
   onAssistantContinuous(cb: (state: ContinuousState) => void): () => void
 }

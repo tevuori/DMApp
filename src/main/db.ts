@@ -227,6 +227,16 @@ export function getDb(): Database.Database {
       ON transcript_segment(session_id, id);
     CREATE INDEX IF NOT EXISTS transcript_segment_campaign_idx
       ON transcript_segment(campaign, id);
+    CREATE TABLE IF NOT EXISTS transcript_correction (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      mishearing_fold TEXT NOT NULL,
+      canonical TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 1,
+      source TEXT NOT NULL DEFAULT 'auto' CHECK(source IN ('auto','manual')),
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(campaign, mishearing_fold)
+    );
     CREATE TABLE IF NOT EXISTS assistant_hint (
       id INTEGER PRIMARY KEY,
       session_id INTEGER REFERENCES session_run(id) ON DELETE CASCADE,
@@ -410,6 +420,47 @@ function migrateCanonPc(database: Database.Database): void {
   if (!cols.some((c) => c.name === 'pc')) {
     database.exec("ALTER TABLE canon_fact ADD COLUMN pc TEXT DEFAULT ''")
   }
+}
+
+// ---- transcript correction map (mishearing → canonical, per campaign) ----
+
+export interface TranscriptCorrectionRow {
+  id: number
+  campaign: string
+  mishearing_fold: string
+  canonical: string
+  count: number
+  source: 'auto' | 'manual'
+  created_at: string
+}
+
+export function listTranscriptCorrections(campaign: string): TranscriptCorrectionRow[] {
+  return getDb()
+    .prepare('SELECT * FROM transcript_correction WHERE campaign = ? ORDER BY count DESC, canonical')
+    .all(campaign) as TranscriptCorrectionRow[]
+}
+
+/** upsert a mishearing pair; repeated observations increment the count */
+export function upsertTranscriptCorrection(
+  campaign: string,
+  mishearingFold: string,
+  canonical: string,
+  source: 'auto' | 'manual'
+): void {
+  getDb()
+    .prepare(
+      `INSERT INTO transcript_correction (campaign, mishearing_fold, canonical, count, source)
+       VALUES (?, ?, ?, 1, ?)
+       ON CONFLICT(campaign, mishearing_fold) DO UPDATE SET
+         count = count + 1,
+         canonical = excluded.canonical,
+         source = CASE WHEN transcript_correction.source = 'manual' THEN 'manual' ELSE excluded.source END`
+    )
+    .run(campaign, mishearingFold, canonical, source)
+}
+
+export function deleteTranscriptCorrection(id: number): void {
+  getDb().prepare('DELETE FROM transcript_correction WHERE id = ?').run(id)
 }
 
 // ---- entities (NPC / místa / frakce / artefakty) + aliasy ----

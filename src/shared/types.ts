@@ -604,6 +604,22 @@ export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'adv
 export type AssistantHintStatus = 'new' | 'accepted' | 'dismissed'
 
 /** live status of the continuous assistant loop (phase 3) */
+export interface TranscriptCorrection {
+  id: number
+  campaign: string
+  mishearing_fold: string
+  canonical: string
+  count: number
+  source: 'auto' | 'manual'
+  created_at: string
+}
+
+export interface AssistantHealthItem {
+  label: string
+  ok: boolean
+  detail: string
+}
+
 export interface ContinuousState {
   running: boolean
   enabled: boolean
@@ -670,6 +686,8 @@ export interface AssistantSettings {
   /** rolling memory condensation cadence — every Nth LLM tick. Hidden tuning
    * knob (not in the settings UI); integration tests lower it */
   memoryTickInterval: number
+  /** opt-in experiment: scan hlásí deklarované herní akce s pravidlovými poznámkami */
+  experimentActions: boolean
 }
 
 export type AssistantSidecarState = 'off' | 'starting' | 'ready' | 'error'

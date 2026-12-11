@@ -30,7 +30,9 @@ import type {
   AssistantHintStatus
 ,
   ContinuousState
-} from '../shared/types'
+,
+  TranscriptCorrection,
+  AssistantHealthItem} from '../shared/types'
 
 const api = {
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
@@ -277,6 +279,13 @@ const api = {
     return () => ipcRenderer.removeListener('assistant:hintBusy', handler)
   },
   // --- continuous loop (phase 3) ---
+  assistantCorrections: (campaignId: string): Promise<TranscriptCorrection[]> =>
+    ipcRenderer.invoke('assistant:corrections', campaignId),
+  assistantCorrectionAdd: (campaignId: string, mishearing: string, canonical: string): Promise<boolean> =>
+    ipcRenderer.invoke('assistant:correctionAdd', campaignId, mishearing, canonical),
+  assistantCorrectionDelete: (id: number): Promise<boolean> =>
+    ipcRenderer.invoke('assistant:correctionDelete', id),
+  assistantHealth: (): Promise<AssistantHealthItem[]> => ipcRenderer.invoke('assistant:health'),
   assistantContinuous: (): Promise<ContinuousState> => ipcRenderer.invoke('assistant:continuous'),
   assistantMemory: (sessionId?: number): Promise<string> => ipcRenderer.invoke('assistant:memory', sessionId),
   onAssistantContinuous: (cb: (state: ContinuousState) => void) => {
