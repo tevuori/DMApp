@@ -2773,3 +2773,15 @@ button.assistant-src:hover { background: var(--bg-hover); }
 .health-bad {
   color: #e07a7a;
 }
+
+.assistant-warning {
+  background: rgba(200, 150, 40, 0.12);
+  border: 1px solid rgba(200, 150, 40, 0.5);
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin: 4px 0;
+  font-size: 11px;
+}
+.assistant-warning p {
+  margin: 2px 0;
+}

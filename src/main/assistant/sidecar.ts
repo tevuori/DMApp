@@ -11,7 +11,7 @@ import {
   listTranscriptCorrections,
   upsertTranscriptCorrection
 } from '../db'
-import { buildEntityIndex, correctTranscriptText, isEchoDuplicate } from './correct'
+import { buildEntityIndex, correctTranscriptText, isEchoDuplicate, looksLikeNonCzechGarbage } from './correct'
 import type { AssistantStatus, TranscriptSource } from '../../shared/types'
 
 /**
@@ -215,6 +215,11 @@ function handleLine(line: string): void {
     const src = msg.source === 'mic' ? 'mic' : 'sys'
     const state = msg.state === 'up' || msg.state === 'down' || msg.state === 'off' ? msg.state : 'down'
     status.sources[src] = state
+    if (typeof msg.warn === 'string' && msg.warn) {
+      status.sourceWarnings = { ...(status.sourceWarnings ?? {}), [src]: msg.warn }
+    } else if (status.sourceWarnings && state !== 'up') {
+      delete status.sourceWarnings[src]
+    }
     pushStatus()
     return
   }
@@ -228,6 +233,13 @@ function handleLine(line: string): void {
     const t0 = Number(msg.t0) || 0
     const t1 = Number(msg.t1) || 0
     const wall = String(msg.wall ?? '')
+
+    // language-flip filter: on degraded acoustics the multilingual ASR
+    // hallucinates whole segments in polish/russian — never valid czech output
+    if (source === 'mic' && looksLikeNonCzechGarbage(text)) {
+      console.log('[stt-sidecar] dropping non-czech mic garbage:', text.slice(0, 80))
+      return
+    }
 
     // echo dedup: the mic acoustically hears what the sys channel already
     // transcribed digitally — drop the strictly worse copy (generous time

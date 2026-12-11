@@ -4,7 +4,8 @@ import {
   buildEntityIndex,
   correctTranscriptText,
   editDistance,
-  isEchoDuplicate
+  isEchoDuplicate,
+  looksLikeNonCzechGarbage
 } from '../src/main/assistant/correct.js'
 
 function fold(s: string): string {
@@ -120,4 +121,30 @@ test('echo dedup: unrelated speech is kept', () => {
 
 test('echo dedup: very short segments are never dropped', () => {
   assert.equal(isEchoDuplicate('jo jo', ['jo jo přesně tak'], fold), false)
+})
+
+test('garbage filter: cyrillic is dropped', () => {
+  assert.equal(looksLikeNonCzechGarbage('Нужно и выступить, но профиль не выставили'), true)
+})
+
+test('garbage filter: polish is dropped', () => {
+  assert.equal(looksLikeNonCzechGarbage('Demokracja w Czesku umiera'), true) // standalone 'w' + no czech 'v'
+  assert.equal(looksLikeNonCzechGarbage('Zażółć gęślą jaźń'), true)
+  assert.equal(looksLikeNonCzechGarbage('Democracy w nie sprawy'), true)
+})
+
+test('garbage filter: czech passes', () => {
+  assert.equal(looksLikeNonCzechGarbage('Hráči vstoupili do temné místnosti'), false)
+  assert.equal(looksLikeNonCzechGarbage('Kapitán Mirek čeká u brány'), false)
+})
+
+test('garbage filter: english passes (code-switching is legit)', () => {
+  assert.equal(looksLikeNonCzechGarbage('I want to attack the goblin'), false)
+  assert.equal(looksLikeNonCzechGarbage('saving throw na dexterinu'), false)
+})
+
+test('garbage filter honest limit: markerless foreign-sounding text passes', () => {
+  // without cyrillic/polish chars/grammar markers there is no reliable signal —
+  // better to keep a rare false negative than risk dropping real czech speech
+  assert.equal(looksLikeNonCzechGarbage('Umiera sprawa postupna'), false)
 })

@@ -244,3 +244,25 @@ export function isEchoDuplicate(
   const overlap = micWords.filter((w) => sysSet.has(w)).length
   return overlap / micWords.length >= threshold
 }
+
+/**
+ * Language-flip garbage detector. On degraded acoustic input (echo, noise,
+ * quiet speech) the multilingual ASR sometimes hallucinates whole segments in
+ * a neighboring language. Polish and Russian output is never valid in a Czech
+ * session: Cyrillic is obvious, and Polish uses characters Czech never has
+ * (ł ń ś ź ż plus digraphs like czę). English is NOT filtered — code-switching
+ * is a real part of play.
+ */
+export function looksLikeNonCzechGarbage(text: string): boolean {
+  // any cyrillic at all
+  if (/[а-яА-ЯёЁ]/.test(text)) return true
+  // polish-only characters
+  if (/[łŁńŃśŚźŹżŻ]/.test(text)) return true
+  // polish digraph-heavy words that cannot be czech (rz/sz/cz clusters with polish spelling)
+  if (/\b(szcz|rz|czę|dzi)\w*/i.test(text)) return true
+  // standalone 'w' as a word — polish 'in'; czech grammar never has it (uses 'v')
+  if (/(?:^|\s)[wW](?:\s|$)/.test(text)) return true
+  // '-acja' word ending — polish spelling; czech uses -ace/-acie in such words
+  if (/\wacja\b/i.test(text)) return true
+  return false
+}

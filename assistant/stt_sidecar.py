@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -140,8 +141,81 @@ class Segmenter:
             self._close()
 
 
+def fix_broken_mic_mux() -> None:
+    # Best-effort ALSA capture-source heal for HDA codecs with several internal
+    # mic inputs. Some laptops (Ryzen + ALC287 class) expose multiple 'Internal Mic'
+    # inputs where the first is an unconnected floating input delivering railed
+    # noise, while the real mic array sits on another input. WirePlumber restores
+    # the broken default mux on every device activation, so we re-apply the healthy
+    # selection after our capture stream has started.
+    try:
+        for card in range(8):
+            ctrls = subprocess.run(
+                ["amixer", "-c", str(card), "controls"], capture_output=True, text=True, timeout=5
+            )
+            if ctrls.returncode != 0:
+                continue
+            numid = None
+            for line in ctrls.stdout.splitlines():
+                if "name='Capture Source'" in line:
+                    numid = line.split(",")[0].replace("numid=", "").strip()
+                    break
+            if not numid:
+                continue
+            cur = subprocess.run(
+                ["amixer", "-c", str(card), "cget", "numid=" + numid],
+                capture_output=True, text=True, timeout=5
+            )
+            items = re.findall(r"Item #(\d+) '([^']+)'", cur.stdout)
+            good = [int(i) for i, name in items if name == "Internal Mic 1"]
+            if not good:
+                continue  # nothing to fix on this card
+            m = re.search(r": values=(\d+)", cur.stdout)
+            if m and int(m.group(1)) != good[0]:
+                subprocess.run(
+                    ["amixer", "-c", str(card), "cset", "numid=" + numid, str(good[0])],
+                    capture_output=True, timeout=5,
+                )
+                log_err("mic mux fix: card %d capture source -> Internal Mic 1 (was %s)" % (card, m.group(1)))
+            return
+    except Exception as exc:
+        log_err(f"mic mux fix failed (nonfatal): {exc}")
+
+
+def mic_mux_heal_loop(stop: threading.Event, mic_device: str) -> None:
+    # wireplumber re-applies its own mixer state when the device activates — which
+    # is when OUR parec attaches. two kinds of state fight us: the codec capture
+    # mux (broken floating input selected as default) and the pipewire-level
+    # source mute. re-apply both fixes repeatedly over the first minute of
+    # capture to win the activation race deterministically; afterwards the
+    # watchdog warns instead of fighting the user's deliberate choices.
+    # wireplumber rewrites the codec mux CONTINUOUSLY from its cached state (it
+    # does not know the control changed), so the heal must keep fighting for the
+    # whole capture — cheap: two small subprocesses every few seconds.
+    # the unmute is intentional-user-choice sensitive, so it is applied only in
+    # the startup window; afterwards the watchdog warns instead of fighting.
+    start = time.monotonic()
+    while not stop.is_set():
+        fix_broken_mic_mux()
+        if mic_device and time.monotonic() - start < 60:
+            try:
+                subprocess.run(
+                    ["pactl", "set-source-mute", mic_device, "0"],
+                    capture_output=True, timeout=5,
+                )
+            except Exception:
+                pass
+        time.sleep(4)
+
+
 def capture_thread(
-    source: str, device: str, vad, outq: "queue.Queue", clock0: float, stop: threading.Event
+    source: str,
+    device: str,
+    vad,
+    outq: "queue.Queue",
+    clock0: float,
+    stop: threading.Event,
+    health: "dict | None" = None,
 ) -> None:
     """Spawn parec for one device, run VAD segmentation, push closed segments."""
     cmd = [
@@ -180,6 +254,12 @@ def capture_thread(
                 samples = (
                     np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
                 )
+                if health is not None:
+                    health["windows"] = health.get("windows", 0) + 1
+                    peak = float(np.abs(samples).max()) if len(samples) else 0.0
+                    health["railed"] = health.get("railed", 0) + (1 if peak >= 0.98 else 0)
+                    health["zeros"] = health.get("zeros", 0) + (1 if peak == 0.0 else 0)
+                    health["dc_sum"] = health.get("dc_sum", 0.0) + float(samples.mean())
                 try:
                     speech = vad.is_speech(samples.tolist())
                 except Exception as exc:  # vad failure must not kill capture
@@ -281,14 +361,54 @@ def main() -> int:
     inq: queue.Queue = queue.Queue(maxsize=32)
     stop = threading.Event()
     clock0 = time.monotonic()
+    health = {src: {} for src in active}
     threads = []
     for src, dev in active.items():
         vads[src] = sherpa_onnx.VadModel.create(vad_cfg)
         t = threading.Thread(
-            target=capture_thread, args=(src, dev, vads[src], inq, clock0, stop), daemon=True
+            target=capture_thread, args=(src, dev, vads[src], inq, clock0, stop, health[src]), daemon=True
         )
         t.start()
         threads.append(t)
+
+    # mic hardware self-heal (wireplumber resets the codec capture mux to a broken
+    # input on activation — flip it back to the real mic, best-effort)
+    if "mic" in active:
+        threading.Thread(
+            target=mic_mux_heal_loop, args=(stop, active["mic"]), daemon=True
+        ).start()
+
+    def health_watchdog() -> None:
+        # detect the two failure modes that silently destroyed past sessions:
+        # constant rail/saturation (floating unconnected input) and pure zeros
+        # (muted source). warn once per sidecar run via a warn source event.
+        time.sleep(12)  # let capture settle first
+        warned = set()
+        strikes = {}
+        while not stop.is_set():
+            for src, h in health.items():
+                n = h.get("windows", 0)
+                if n < 100 or src in warned:
+                    continue
+                zero_frac = h.get("zeros", 0) / n
+                rail_frac = h.get("railed", 0) / n
+                dc = abs(h.get("dc_sum", 0.0) / n)
+                bad = zero_frac > 0.95 or (rail_frac > 0.5 and dc > 0.03)
+                # require sustained badness — the first seconds of capture can be
+                # noisy while the mux heal is still winning its race
+                strikes[src] = (strikes.get(src, 0) + 1) if bad else 0
+                if strikes[src] < 3:
+                    continue
+                warned.add(src)
+                if zero_frac > 0.95:
+                    emit({"type": "source", "source": src, "state": "up",
+                          "warn": "vstup je ztlumený nebo mrtvý — samé nuly; zkontroluj mute zdroje"})
+                else:
+                    emit({"type": "source", "source": src, "state": "up",
+                          "warn": "vstup vrací saturovaný šum — pravděpodobně špatný capture zdroj v ALSA mixeru"})
+            time.sleep(5)
+
+    threading.Thread(target=health_watchdog, daemon=True).start()
     worker = threading.Thread(target=asr_thread, args=(recognizer, inq, stop), daemon=True)
     worker.start()
 

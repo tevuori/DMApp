@@ -263,6 +263,15 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
           </button>
         </div>
       )}
+      {status?.sourceWarnings && Object.values(status.sourceWarnings).some(Boolean) && (
+        <div className="assistant-warning">
+          {Object.entries(status.sourceWarnings)
+            .filter(([, w]) => w)
+            .map(([src, w]) => (
+              <p key={src}>⚠ {src === 'mic' ? '🎤' : '🔊'} {w}</p>
+            ))}
+        </div>
+      )}
       {status?.state === 'error' && (
         <div className="assistant-error">
           <p>{status.error}</p>

@@ -1,0 +1,368 @@
+                                                                                            Monk 3                                                                                   HerquisMornon
+                                                                                            CLASS & LEVEL                                                                           PLAYER NAME
+   Elquist Fohrland
+                                                                                            Elf                                             Sage                                           (Milestone)
+          CHARACTER NAME                                                                    SPECIES                                        BACKGROUND                                     EXPERIENCE POINTS
+
+
+
+
+                     •     +3     Strength
+                                                                                                                           ARMOR                                Max HP                   Current HP                       Temp HP
+ STRENGTH            •     +4     Dexterity
+                           +2     Constitution                                    +2                                        15                                   24                                                            --
+   12                      +0     Intelligence
+                                                                                                                            CLASS
+                           +3     Wisdom                                       INITIATIVE                                                                                                 HIT POINTS
+    +1
+                            -1    Charisma
+                                                                                                                                                           Total    3d8                                  SUCCESSES
+                         Saving Throw Modifiers
+                                                                            Immunities - Magical Sleep
+ DEXTERITY                                                                                                                                                                                                  FAILURES
+                     Advantage Made to avoid or end
+                     the Charmed condition
+   15                                                                                                 DEFENSES                                                       HIT DICE                                      DEATH SAVES
+
+
+
+    +2                           SAVING THROWS                                                    HEROIC INSPIRATION
+                                                                                                                                                         === WEAPONS ===
+                                                                                                                                                         Crossbow, Hand, Scimitar, Shortsword,
+CONSTITUTION         P     +4     Acrobatics DEX                                                                                                         Simple Weapons
+                                                                            +2                    PROFICIENCY BONUS
+   14                P
+                           +3
+
+                           +2
+                                  Animal Handling WIS
+                                  Arcana INT
+                                                                                                                                                         === TOOLS ===
+                                                                                                                                                         Bagpipes, Calligrapher's Supplies
+
+    +2                     +1     Athletics STR                                                                                                          === LANGUAGES ===
+                                                                                                  ABILITY SAVE DC                                        Common, Draconic, Elvish
+                           -1     Deception CHA
+                     P     +2     History INT
+INTELLIGENCE
+                           +3     Insight WIS
+                                                                              45 ft. (Walking)
+   10                      -1     Intimidation CHA
+                           +0     Investigation INT
+    +0                     +3     Medicine WIS                                                          SPEED
+
+                           +0     Nature INT                                                                                                                              PROFICIENCIES & TRAINING
+
+  WISDOM             P     +5     Perception WIS
+                           -1     Performance CHA                        === ACTIONS ===                                                             Focused Patient Defense. You can expend 1 Focus
+   16                      -1     Persuasion CHA
+                                                                         Standard Actions
+                                                                            Attack, Magic, Dash, Disengage, Dodge, Help,
+                                                                                                                                                     Point to take both the Disengage and Dodge actions
+                                                                                                                                                     as a Bonus Action.
+                                                                         Hide, Ready, Search, Utilize, Opportunity Attack,
+                           +0     Religion INT
+    +3                                                                   Grapple, Shove, Improvise, Two-Weapon Fighting,                             Step of the Wind
+                           +2     Sleight of Hand DEX                    Interact with an Object, Study, Influence                                      You can take the Dash action as a Bonus Action.
+
+                     P     +4     Stealth DEX                            === BONUS ACTIONS ===                                                       Focused Step of the Wind. You can expend 1 Focus
+ CHARISMA                                                                Flurry of Blows                                                             Point to take both the Disengage and Dash actions as
+                           +3     Survival WIS
+                                                                            You can expend 1 Focus Point to make two                                 a Bonus Action, and your jump distance is doubled for
+                                                                                                                                                     the turn.
+    8                                                                    Unarmed Strikes as a Bonus Action.
+
+                                                                         Patient Defense                                                             Unarmed Strike
+                                                                            You can take the Disengage action as a Bonus                                You make a melee attack to damage, grapple, or
+     -1                                                                  action.                                                                     shove a target within 5 ft. of you.
+
+                                     SKILLS                                                                                                   ACTIONS
+
+
+                                                                        NAME                                              HIT            DAMAGE/TYPE                 NOTES
+
+  15         PASSIVE PERCEPTION
+                                                                         Crossbow, Heavy                                   +2             1d10+2 Piercing             Martial, Ammunition, Heavy, Loading, Range, Two-Handed, Push, Range (100/400)
+
+
+
+
+                                                                         Crossbow, Light                                   +4             1d8+2 Piercing              Simple, Ammunition, Loading, Range, Two-Handed, Slow, Range (80/320)
+
+  13         PASSIVE INSIGHT
+
+                                                                         Dagger                                            +4             1d6+2 Piercing              Simple, Finesse, Light, Thrown, Nick, Range (20/60)
+
+
+  10         PASSIVE INVESTIGATION
+                                                                         Longbow                                           +2             1d8+2 Piercing              Martial, Ammunition, Heavy, Range, Two-Handed, Slow, Range (150/600)
+
+
+
+
+ Darkvision 60 ft.                                                       Quarterstaff                                      +4             1d6+2 Bludgeoning           Simple, Versatile, Topple
+
+                                                                         Poison Spray                                      +5             1d12 Poison                 V/S
+
+                         SENSES                                                                                                   WEAPON ATTACKS & CANTRIPS
+
+
+                            TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                                Monk 3                                                                               HerquisMornon
+                                                                                               CLASS & LEVEL                                                                        PLAYER NAME
+        Elquist Fohrland
+                                                                                                Elf                                             Sage                                     (Milestone)
+                CHARACTER NAME                                                                 SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+     === MONK FEATURES ===                                                both the Disengage and Dodge actions as a Bonus                              ranged. The creature must succeed on a DC 13 Dex.
+                                                                          Action.                                                                      saving throw or take 2d6+2 damage of the same type
+     * Core Monk Traits • PHB-2024 101                                    Step of the Wind. You can take the Dash action as a                          dealt by the attack.
+                                                                          Bonus Action or expend 1 Focus Point to take both the
+     * Martial Arts • PHB-2024 101                                        Disengage and Dash actions as a Bonus Action, and                              | Deflect Attack: 1 Reaction
+     You gain the following benefits when unarmed or                      your jump distance is doubled for the turn.
+     wielding only Monk weapons, provided you aren’t                                                                                                     | Deflect Attack: Redirect Attack: 1 Reaction
+     wearing armor or wielding a Shield.                                  Features that use Focus Points may require your
+                                                                          target to make a saving throw. The save DC equals 8                          * Monk Subclass • PHB-2024 103
+        • You can make an Unarmed Strike as a Bonus                       + Wis. modifier + Prof. Bonus.
+     Action.                                                                                                                                             | Way of the Cobalt Soul (TCSR)
+        • You can roll 1d6 in place of the normal damage                    | Focus Points: 3 / Short Rest • Special
+     from your Unarmed Strikes or Monk weapons.                                                                                                        * Extract Aspects • TCSR
+        • You can use Dex. instead of Str. for the attack and               | Flurry of Blows: 1 Bonus Action                                          When you hit a creature with an attack granted by your
+     damage rolls of your Unarmed Strikes and Monk                                                                                                     Flurry of Blows, you can analyze it, learning all of its
+     Weapons. In addition, when you use the Grapple or                      | Patient Defense: 1 Bonus Action                                          damage vulnerabilities, damage resistances, damage
+     Shove option of your Unarmed Strike, you can use                                                                                                  immunities, and condition immunities.
+     Dex. instead of Str. to determine the save DC.                         | Step of the Wind: 1 Bonus Action
+                                                                                                                                                       Whenever an analyzed creature misses you with an
+      | Unarmed Strike: 1 Bonus Action                                    * Unarmored Movement • PHB-2024 102                                          attack, you can use your reaction to make an unarmed
+                                                                          Your speed increases by 10 ft. while you aren’t                              strike against that creature if it’s within your reach. This
+      | Unarmed Strike (Dex.): 1 Bonus Action                             wearing armor or wielding a Shield.                                          benefit lasts until you finish a short or long rest.
+
+     * Unarmored Defense • PHB-2024 101                                   * Uncanny Metabolism • PHB-2024 102                                           | Extract Aspects: Analyzed Creature Reaction: 1
+     While you aren’t wearing armor or wielding a Shield,                 Once per Long Rest, when you roll Initiative you can                         Reaction
+     your base AC equals 15.                                              regain all expended Focus Points, and regain 1d6+3
+                                                                          HP.                                                                            | Special
+     * Monk’s Focus • PHB-2024 101
+     Your focus and martial training allows you to harness a                | 1 / Long Rest • Special
+     well of energy within yourself called Focus Points. You                                                                                           === ELF SPECIES TRAITS ===
+     have 3 Focus Points and regain all expended points                   * Deflect Attacks • PHB-2024 102
+     after you finish a Short or Long Rest.                               When an attack roll that includes Bludgeoning,                               * Creature Type • PHB-2024 190
+                                                                          Piercing, or Slashing damage hits you, you can take a                        You are a Humanoid.
+     You can expend these points to enhance or fuel                       Reaction to reduce the attack’s total damage by
+     certain Monk features. You start knowing three such                  1d10+5.                                                                      * Size • PHB-2024 190
+     features:                                                                                                                                         You are Medium.
+                                                                          If you reduce the damage to 0, you can expend 1
+     Flurry of Blows. You can expend 1 Focus Point to                     Focus Point to redirect some of the attack’s force. If                       * Speed • PHB-2024 190
+     make two Unarmed Strikes as a Bonus Action.                          you do, choose a creature you can see within 5 ft. of                        Your speed is 30 ft.
+     Patient Defense. You can take the Disengage action                   you if it was melee, or a creature you can see within 60
+     as a Bonus Action or expend 1 Focus Point to take                    ft. that isn’t behind Total Cover if the attack was                          * Darkvision • PHB-2024 190
+
+
+                                                                                                  FEATURES & TRAITS
+
+
+
+                             NAME                                                               QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+CP          0                 Potion of Healing                                                 1              0.5 lb.           Bagpipes                                                        1          6 lb.
+
+                              Mithril                                                           1              1 lb.             Robe                                                            1          4 lb.
+
+SP          3                 Dagger                                                            1              1 lb.             Book                                                            1          5 lb.
+
+                              Dagger                                                            1              1 lb.             Dluh pripsán korune, vyplati mi koruna                          1          --
+EP          0                 Dagger                                                            1              1 lb.             Dagger                                                          1          1 lb.
+
+                              Elemental                                                         1              1 lb.             Dagger                                                          1          1 lb.
+GP        138                 Quarterstaff                                                      1              4 lb.             Spear                                                           1          3 lb.
+
+                              Crossbow, Light                                                   1              5 lb.             Shortbow                                                        1          2 lb.
+PP          0                 Scimitar                                                          1              3 lb.             Shortbow                                                        1          2 lb.
+
+                              Crossbow, Heavy                                                   1              18 lb.            Oil                                                             2          2 lb.
+      WEIGHT CARRIED
+
+        130.5 lb.             Longbow                                                           1              2 lb.             Rations                                                         10         20 lb.
+
+        ENCUMBERED            Parchment                                                         7              --                ATTUNED MAGIC ITEMS                                             QTY        WEIGHT
+
+         180 lb.              Alchemist's Supplies                                              1              8 lb.
+
+      PUSH/DRAG/LIFT          Backpack                                                          1              5 lb.
+
+         360 lb.              Calligrapher's Supplies                                           1              5 lb.
+
+                                                                                                      EQUIPMENT
+
+
+                                             TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                         Monk 3                                                                               HerquisMornon
+                                                                                        CLASS & LEVEL                                                                        PLAYER NAME
+   Elquist Fohrland
+                                                                                         Elf                                             Sage                                     (Milestone)
+          CHARACTER NAME                                                                SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+You have Darkvision with a range of 60 ft.                         you have.
+
+* Elven Lineage • PHB-2024 190                                     Spell Change. Whenever you gain a new level, you
+Choose a lineage from the Elven Lineages table. You                can replace one of the spells you chose for this feat
+gain the level 1 benefit of that lineage.                          with a different spell of the same level from the chosen
+                                                                   spell list.
+ | Wood Elf Lineage •
+Your Speed increases to 35 ft. and you gain the spells             Repeatable. You can take this feat more than once,
+outlined in the Elven Lineages table.                              but you must choose a different spell list each time.
+
+* Elven Lineage Spells • PHB-2024 189                                | Wisdom •
+
+  | Wood Elf - Wisdom •                                            * Sage Ability Score Improvements • PHB-2024 183
+
+* Fey Ancestry • PHB-2024 190                                        | Increase two scores (+2 / +1) •
+You have Advantage on saving throws you make to
+avoid or end the Charmed condition.
+
+* Keen Senses • PHB-2024 190
+You have proficiency in the Insight, Perception, or
+Survival skill.
+
+* Trance • PHB-2024 190
+You don’t need to sleep, and magic can’t put you to
+sleep. You can finish a Long Rest in 4 hours if you
+spend those hours in a trancelike meditation, during
+which you retain consciousness.
+
+
+=== FEATS ===
+
+* Magic Initiate (Wizard) • PHB-2024 201
+Two Cantrips. You learn two cantrips of your choice
+from the Wizard spell list. Int., Wis., or Cha. is your
+spellcasting ability for this feat's spells.
+
+Level 1 Spell. Choose a level 1 spell from the Wizard
+spell list. You always have that spell prepared. You
+can cast it once without a spell slot, and you regain the
+ability to cast it in that way when you finish a Long
+Rest. You can also cast the spell using any spell slots
+
+
+                                                                                   ADDITIONAL FEATURES & TRAITS
+
+
+
+                          NAME                                                           QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+
+
+
+                                                                                         ADDITIONAL EQUIPMENT
+
+
+                                      TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                       Monk 3                                                                               HerquisMornon
+                                                                                      CLASS & LEVEL                                                                        PLAYER NAME
+    Elquist Fohrland
+                                                                                       Elf                                             Sage                                     (Milestone)
+          CHARACTER NAME                                                              SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+                                                                                 ADDITIONAL FEATURES & TRAITS
+
+
+
+                       NAME                                                            QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+Rope                                                                    1              5 lb.
+
+Bedroll                                                                 1              7 lb.
+
+Tinderbox                                                               1              1 lb.
+
+Torch                                                                   10             10 lb.
+
+Waterskin                                                               1              5 lb.
+
+Dluh pripsán korune, vyplati mi koruna                                  1              --
+
+Mithril                                                                 1              1 lb.
+
+
+
+
+                                                                                       ADDITIONAL EQUIPMENT
+
+
+                                    TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                        Male                           300                      Medium                    210 cm              230
+                                                                       GENDER                         AGE                      SIZE                      HEIGHT               WEIGHT
+Elquist Fohrland                                                        Neutral                       Comunism                  Pale                      Green               Golden
+  CHARACTER NAME                                                       ALIGNMENT                     FAITH                     SKIN                      EYES                 HAIR
+
+
+
+
+                                                                                                                                                             PERSONALITY TRAITS
+
+
+
+
+                                                                                                                                                                    IDEALS
+
+
+
+
+                                                                                                                                                                    BONDS
+
+
+
+
+                                                                                                                                                                     FLAWS
+    CHARACTER APPEARANCE                                                 ALLIES & ORGANIZATIONS
+
+
+
+
+    CHARACTER BACKSTORY                                                                                            ADDITIONAL NOTES
+
+
+                       TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                               SPELLCASTING                            SPELL SAVE DC                                SPELL ATTACK
+                 SPELLCASTING                                                                     ABILITY                                                                              BONUS
+                 CLASS
+
+
+
+
+PREP SPELL NAME                 SOURCE                            SAVE/ATK TIME      RANGE              COMP    DURATION             PAGE REF       NOTES
+    === CANTRIPS ===            (At Will)
+
+O   Light                       Magic Initiate (Wizard)           --         1A       Touch             V,M      1 hour              PHB-2024 292   D: 1h, V/M
+
+O   Poison Spray                Magic Initiate (Wizard)           +5         1A       30 ft.            V,S      Instantaneous       PHB-2024 306   V/S
+
+O   Druidcraft                  Elven Lineage Spells              --         1A       30 ft.            V,S      Instantaneous       PHB-2024 266   V/S
+
+
+    === 1st LEVEL ===
+
+O   Magic Missile               Magic Initiate (Wizard)           --         1A       120 ft.           V,S      Instantaneous       PHB-2024 295   1/LR, V/S
+
+O   Longstrider                 Elven Lineage Spells              --         1A       Touch             V,S,M    1 hour              PHB-2024 293   1/LR, D: 1h, V/S/M
+
+O   Longstrider                 Elven Lineage Spells              --         1A       Touch             V,S,M    1 hour              PHB-2024 293   D: 1h, V/S/M
+
+
+
+
+                                                                                               SPELLS
+
+
+
+                                TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+

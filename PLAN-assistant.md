@@ -369,6 +369,40 @@ implementovat konzervativně (4+ min ticha + aktivní hra) jako opt-in.
 
 ---
 
+## 5b. Hardware capture auto-healing (2026-12-11, reálná session diagnostika)
+
+První reálné použití odhalilo, že mic přepis halucinuje do polštiny/ruštiny/angličtiny.
+Root cause nebyl v ASR ale ve třech vrstvách capture stacku na laptopu
+(ALC287 codec, PipeWire/WirePlumber):
+
+1. **Rozbitý codec capture mux**: ALSA `Capture Source` má na tomto stroji 3 vstupy;
+   default `[0] Internal Mic` je floating/nespojený vstup vracející railnutý DC šum
+   (RMS 0.9 i v tichu). Skutečný mic je `[1] Internal Mic 1`. Z railnutého šumu
+   multilingual ASR nutně halucinuje — odsud polské/ruské/anglické „přepisy".
+2. **WirePlumber mux reset**: pipewire si mixer control cacheuje a při aktivaci
+   zařízení (i reaktivně na cizí zápis) mux přepisuje zpět na `[0]`. Jednorázový
+   amixer zápis proto nestačí — sidecar heal loop re-aplikuje opravu každé 4 s
+   po celou dobu capture. Empiricky capture zůstává čistý i přes probíhající
+   válku o mux (routing se zřejmě fixuje při otevření streamu).
+3. **PipeWire source mute**: wireplumber persistuje mute stav a restoruje ho
+   při každé aktivaci — capture pak dodává čisté nuly. Sidecar zruší mute
+   v první minutě capture (explicitní „Poslouchat" = consent k mic).
+
+Implementováno v `stt_sidecar.py`:
+- `fix_broken_mic_mux()` + `mic_mux_heal_loop()` — detekce ALC287-style muxů,
+  výběr fungujícího internal-mic itemu, kontinuální re-aplikace + unmute
+- capture watchdog — per-source signal health (zero-ratio, rail-ratio, DC offset),
+  po 3 po sobě jdoucích špatných čteních emituje `warn` → UI žlutý warning panel
+- `looksLikeNonCzechGarbage()` v korekční vrstvě — mic segmenty s cyrilicí,
+  polskou diakritikou/markery (`w` jako samostatné slovo, `-acja` koncovka) se zahazují;
+  angličtina prochází (legitimní code-switching)
+
+Ověřeno end-to-end: broken stav (mux=0 + mute=yes) → sidecar sám opraví → český
+přepis blízký referenci; šumová scéna (youtube-style noise bed) bez language-flipu.
+Známý limit: první ~sekundy capture můžou být degradované, než heal vyhraje aktivaci.
+
+---
+
 ## 6. Poznámky
 
 - Canary-1b-v2 má lepší český WER (8.6 %) než parakeet, ale je 1.5× větší,

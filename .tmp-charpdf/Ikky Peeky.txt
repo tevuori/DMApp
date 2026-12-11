@@ -1,0 +1,313 @@
+                                                                                            Rogue 3                                                                              KysMys
+                                                                                            CLASS & LEVEL                                                                       PLAYER NAME
+   Ikki Peeky
+                                                                                            Fairy                                           Criminal / Spy                            (Milestone)
+          CHARACTER NAME                                                                    SPECIES                                        BACKGROUND                                EXPERIENCE POINTS
+
+
+
+
+                            -1    Strength
+                                                                                                                           ARMOR                                Max HP              Current HP               Temp HP
+ STRENGTH            •     +6     Dexterity
+                           +2     Constitution                                    +4                                        16                                   24                                              --
+    9                •     +5     Intelligence
+                                                                                                                            CLASS
+                           +1     Wisdom                                       INITIATIVE                                                                                            HIT POINTS
+     -1
+                           +1     Charisma
+                                                                                                                                                           Total    3d8                         SUCCESSES
+                           Saving Throw Modifiers
+ DEXTERITY                                                                                                                                                                                         FAILURES
+
+
+   19                                                                                                 DEFENSES                                                       HIT DICE                          DEATH SAVES
+
+
+
+    +4                           SAVING THROWS                                                   HEROIC INSPIRATION
+                                                                                                                                                         === ARMOR ===
+                                                                                                                                                         Light Armor
+CONSTITUTION         P     +6     Acrobatics DEX
+                                                                                                 PROFICIENCY BONUS
+                                                                                                                                                         === WEAPONS ===
+                                                                            +2
+   14                      +1
+
+                           +3
+                                  Animal Handling WIS
+                                  Arcana INT
+                                                                                                                                                         Bola, Crossbow, Hand, Rapier, Scimitar,
+                                                                                                                                                         Shortsword, Simple Weapons, Weighted
+                                                                                                                                                         Chain, Whip
+    +2                     -1     Athletics STR
+                                                                                                 ABILITY SAVE DC                                         === TOOLS ===
+                     P     +3     Deception CHA
+                                                                                                                                                         Darts, Thieves' Tools
+                           +3     History INT
+INTELLIGENCE
+                           +1     Insight WIS                                                                                                            === LANGUAGES ===
+                                                                              30 ft. (Walking), 30 ft. (Flying)                                          Thieves’ Cant, Undercommon
+   16                      +1     Intimidation CHA
+                           +3     Investigation INT
+    +3                     +1     Medicine WIS                                                          SPEED
+
+                           +3     Nature INT                                                                                                                             PROFICIENCIES & TRAINING
+
+  WISDOM             E     +5     Perception WIS
+                           +1     Performance CHA                        === ACTIONS ===                                                             0 until the end of the current turn.
+   12                P     +3     Persuasion CHA
+                                                                         Standard Actions
+                                                                            Attack, Magic, Dash, Disengage, Dodge, Help,                             === SPECIAL ===
+                                                                         Hide, Ready, Search, Utilize, Opportunity Attack,                           Sneak Attack
+                           +3     Religion INT
+    +1                                                                   Grapple, Shove, Improvise, Two-Weapon Fighting,                                Once per turn you can deal an extra 2d6 damage
+                     P     +6     Sleight of Hand DEX                    Interact with an Object, Study, Influence                                   to one creature you hit with an attack if you have
+                                                                                                                                                     Advantage on the roll and the attack uses a Finesse or
+                     E     +8     Stealth DEX                            === BONUS ACTIONS ===                                                       Ranged weapon. The extra damage’s type is the
+ CHARISMA                                                                Cunning Action                                                              same as the weapon’s type.
+                           +1     Survival WIS
+                                                                            On your turn, you can take one of the following
+                                                                                                                                                     You don’t need Advantage on the attack if at least one
+   12                                                                    actions as a Bonus Action: Dash, Disengage, or Hide.
+
+                                                                         Steady Aim
+                                                                                                                                                     of your allies is within 5 ft. of the target, the ally
+                                                                                                                                                     doesn’t have the Incapacitated condition, and you
+                                                                             You give yourself Advantage on your next attack                         don’t have Disadvantage on the attack roll.
+    +1                                                                   roll on the current turn, provided that you haven’t
+                                                                         moved during this turn. After you use it, your Speed is
+                                     SKILLS                                                                                                   ACTIONS
+
+
+                                                                        NAME                                              HIT            DAMAGE/TYPE                 NOTES
+
+  15         PASSIVE PERCEPTION
+                                                                         Dagger                                            +6             1d4+4 Piercing              Simple, Finesse, Light, Thrown, Nick, Range (20/60)
+
+
+                                                                         Rapier                                            +6             1d8+4 Piercing              Martial, Finesse, Vex
+  11         PASSIVE INSIGHT
+
+                                                                         Shortbow                                          +6             1d6+4 Piercing              Simple, Ammunition, Range, Two-Handed, Vex, Range (80/320)
+
+
+
+  13         PASSIVE INVESTIGATION
+                                                                         Unarmed Strike                                    +1             0 Bludgeoning
+
+
+
+
+                         SENSES                                                                                                   WEAPON ATTACKS & CANTRIPS
+
+
+                            TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                                 Rogue 3                                                                              KysMys
+                                                                                                CLASS & LEVEL                                                                        PLAYER NAME
+         Ikki Peeky
+                                                                                                 Fairy                                           Criminal / Spy                           (Milestone)
+                 CHARACTER NAME                                                                 SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+     === ROGUE FEATURES ===                                                you haven’t moved during this turn. After you use it,                        both once per long rest or expend spell slot.
+                                                                           your Speed is 0 until the end of the current turn.
+     * Core Rogue Traits • PHB-2024 129
+                                                                             | 1 Bonus Action                                                           === FEATS ===
+     * Expertise • PHB-2024 129
+     You gain Expertise in two of your skill proficiencies of              * Mage Hand Legerdemain •                                                    * Weapon Mastery • PHB-2024 129
+     your choice.                                                          Invisible & Cunning Action: Hand can be invisible;
+                                                                           control it with your Cunning Action bonus action.                              | Dagger (Nick) •
+     * Sneak Attack • PHB-2024 129                                                                                                                      Nick. When you make the extra attack of the Light
+     Once per turn you can deal an extra 2d6 damage to                     Extra Tasks: Stow/retrieve items in another creature's                       property, you can make it as part of the Attack action
+     one creature you hit with an attack if you have                       carried/worn container; pick locks or disarm traps at                        instead of as a Bonus Action. This extra attack can
+     Advantage on the roll and the attack uses a Finesse or                range with thieves' tools.                                                   only be made once per turn.
+     Ranged weapon. The extra damage’s type is the same
+     as the weapon’s type.                                                 Stealth: Unnoticed if your Dex (Sleight of Hand) beats                         | Rapier (Vex) •
+                                                                           target's Wis (Perception).                                                   Vex. If you hit a creature with a Rapier and deal
+     You don’t need Advantage on the attack if at least one                                                                                             damage to it, you have Advantage on your next attack
+     of your allies is within 5 ft. of the target, the ally doesn’t        * Spellcasting •                                                             roll against that creature before the end of your next
+     have the Incapacitated condition, and you don’t have                  Ability & Modifiers: Intelligence (Spell Save DC = 8 +                       turn.
+     Disadvantage on the attack roll.                                      Prof. Bonus + INT | Spell Attack = Prof. Bonus + INT)
+                                                                                                                                                          | Nick (Dagger): 1 Action
+       | Special                                                           Cantrips: Know Mage Hand + 2 Wizard cantrips (+1
+                                                                           more at 10th level).                                                           | Vex (Rapier): 1 Action
+     * Thieves’ Cant • PHB-2024 129
+     You know Thieves’ Cant and one other language of                      Spells Known: Start with 3 1st-level Wizard spells.
+     your choice.
+                                                                           Swapping: When you gain a Rogue level, you can
+     * Weapon Mastery • PHB-2024 129                                       swap 1 known spell for another of a level you have
+                                                                           slots for.
+     * Cunning Action • PHB-2024 130
+     On your turn, you can take one of the following actions               Slots: Regain all expended spell slots on a Long Rest.
+     as a Bonus Action: Dash, Disengage, or Hide.
+
+       | 1 Bonus Action                                                    === FAIRY SPECIES TRAITS ===
+
+     * Rogue Subclass • PHB-2024 130                                       * Ability Score Increase •
+                                                                           see description
+       | Arcane Rouge
+                                                                           * Fairy Magic •
+     * Steady Aim • PHB-2024 130                                           You know the Druidcraft cantrip.
+     As a Bonus Action, you give yourself Advantage on
+     your next attack roll on the current turn, provided that                 Faerie Fire (3rd level), Enlarge/Reduce (5th level) -
+
+
+                                                                                                   FEATURES & TRAITS
+
+
+
+                                NAME                                                             QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+CP           0                  Studded Leather                                                  1              13 lb.            Candle                                                          5          --
+
+                                Leather                                                          1              10 lb.            Crowbar                                                         1          5 lb.
+
+SP           5                  Dagger                                                           1              1 lb.             Hammer                                                          1          3 lb.
+
+                                Dagger                                                           1              1 lb.             Lantern, Hooded                                                 1          2 lb.
+EP           0                  Shortbow                                                         1              2 lb.             Oil (flask)                                                     2          2 lb.
+
+                                Arrows                                                           20             1 lb.             Piton                                                           10         2.5 lb.
+GP          56                  Backpack                                                         1              5 lb.             Poison, Basic (vial)                                            1          --
+
+                                Clothes, Common                                                  1              3 lb.             Rations (1 day)                                                 5          10 lb.
+PP           0                  Crowbar                                                          1              5 lb.             Rope, Hempen (50 feet)                                          1          10 lb.
+
+                                Poisoner's Kit                                                   0              --                Tinderbox                                                       1          1 lb.
+      WEIGHT CARRIED
+
+         86.5 lb.               Thieves' Tools                                                   1              1 lb.             Waterskin                                                       1          5 lb.
+
+        ENCUMBERED              Potent sleep potion                                              1              --                ATTUNED MAGIC ITEMS                                             QTY        WEIGHT
+
+          135 lb.               Rapier                                                           1              2 lb.
+
+      PUSH/DRAG/LIFT            Ball Bearings (bag of 1,000)                                     1,000          2 lb.
+
+          270 lb.               Bell                                                             1              --
+
+                                                                                                       EQUIPMENT
+
+
+                                              TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                Rogue 3                                                                              KysMys
+                                                                               CLASS & LEVEL                                                                        PLAYER NAME
+   Ikki Peeky
+                                                                                Fairy                                           Criminal / Spy                           (Milestone)
+         CHARACTER NAME                                                        SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+                                                                          ADDITIONAL FEATURES & TRAITS
+
+
+
+                      NAME                                                      QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+String                                                           10             --
+
+Potent sleep potion                                              1              --
+
+
+
+
+                                                                                ADDITIONAL EQUIPMENT
+
+
+                             TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                      Hyper                          41                       Small                     5 feet                  96
+                                                                                     GENDER                         AGE                      SIZE                      HEIGHT                  WEIGHT
+    Ikki Peeky                                                                        Lawful Evil                   Absurdist                 Pale                      Gray                    Black
+          CHARACTER NAME                                                             ALIGNMENT                     FAITH                     SKIN                      EYES                    HAIR
+
+
+
+
+                                                                      === Allies ===                                                                   The first thing I do in a new place is note the locations of
+                                                                                                                                                       everything valuable—or where such things could be
+                                                                      Feather - his assassin teacher                                                   hidden.
+
+                                                                      === Organizations ===
+
+                                                                      Assassin guild                                                                                       PERSONALITY TRAITS
+
+
+
+                                                                                                                                                       Freedom. Chains are meant to be
+                                                                                                                                                       broken, as are those who would
+                                                                                                                                                       forge them. (Chaotic)
+                                                                                                                                                                                  IDEALS
+
+
+                                                                                                                                                       Something important was taken from me, and
+                                                                                                                                                       I aim to steal it back.
+
+
+                                                                                                                                                                                  BONDS
+
+
+                                                                                                                                                       If there’s a plan, I’ll forget it. If I don’t
+                                                                                                                                                       forget it, I’ll ignore it.
+
+                                                                                                                                                                                   FLAWS
+             CHARACTER APPEARANCE                                                      ALLIES & ORGANIZATIONS
+
+
+
+
+Ikki used to be just a regular thief of the
+underworld, until his older sister Sindra was
+abduced. He has been ravaging and mecilessly
+killing anyone who might have lead since. He
+makes money on the side as an assassin, which
+got him contacts and friends to help look for his
+sister. But in the underworld, you can never trust
+anyone. And you definitely should not trust Ikki.
+
+
+
+
+              CHARACTER BACKSTORY                                                                                                ADDITIONAL NOTES
+
+
+                                     TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                                INT                                                     13                                      +5
+      Rogue
+                                                                                            SPELLCASTING                                         SPELL SAVE DC                              SPELL ATTACK
+              SPELLCASTING                                                                     ABILITY                                                                                         BONUS
+              CLASS
+
+
+
+
+PREP SPELL NAME              SOURCE                            SAVE/ATK TIME      RANGE              COMP     DURATION                          PAGE REF       NOTES
+    === CANTRIPS ===         (At Will)
+
+O   Booming blade            Rogue                             --         1A       Self              S,M      1 round                                          D: 1Rnd, S/M
+
+O   Light                    Rogue                             --         1A       Touch             V,M      1 hour                            PHB-2024 292   D: 1h, V/M
+
+
+    === 1st LEVEL ===        2 Slots OO
+
+O   Find Familiar [R]        Rogue                             --         1h       10 ft.            V,S,M    Instantaneous                     PHB-2024 272   V/S/M
+
+O   Silent Image             Rogue                             --         1A       60 ft./15 ft. Cube V,S,M   Concentration, up to 10 minutes   PHB-2024 317   D: 10m, 15 ft. Cube, V/S/M
+
+O   Silvery barbs            Rogue                             --         1R       60 ft.            V        Instantaneous                                    V
+
+P   Faerie Fire              Fairy Magic (Always Prepared) DEX 10 1A               60 ft./20 ft. Cube V       Concentration, up to 1 minute     PHB-2024 271   D: 1m, 20 ft. Cube, V
+
+
+
+
+                                                                                            SPELLS
+
+
+
+                             TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+

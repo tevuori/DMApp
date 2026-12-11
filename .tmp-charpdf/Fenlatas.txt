@@ -1,0 +1,355 @@
+                                                                                            Fighter 3                                                                            Wiliams12
+                                                                                            CLASS & LEVEL                                                                       PLAYER NAME
+   Fenlathas
+                                                                                            Elf                                             Soldier                                   (Milestone)
+            CHARACTER NAME                                                                  SPECIES                                        BACKGROUND                                EXPERIENCE POINTS
+
+
+
+
+                     •     +4     Strength
+                                                                                                                           ARMOR                                Max HP              Current HP               Temp HP
+ STRENGTH                  +4     Dexterity
+                     •     +2     Constitution                                    +4                                        18                                   22                                              --
+   15                      +0     Intelligence
+                                                                                                                            CLASS
+                            -1    Wisdom                                       INITIATIVE                                                                                            HIT POINTS
+       +2
+                           +3     Charisma
+                                                                                                                                                           Total    3d10                        SUCCESSES
+                         Saving Throw Modifiers
+                                                                            Immunities - Magical Sleep
+ DEXTERITY                                                                                                                                                                                         FAILURES
+                     Advantage Made to avoid or end
+                     the Charmed condition
+   19                                                                                                 DEFENSES                                                       HIT DICE                          DEATH SAVES
+
+
+
+       +4                        SAVING THROWS                                                    HEROIC INSPIRATION
+                                                                                                                                                         === ARMOR ===
+                                                                                                                                                         Heavy Armor, Light Armor, Medium Armor,
+CONSTITUTION         P     +6     Acrobatics DEX                                                                                                         Shields
+                                                                            +2                    PROFICIENCY BONUS
+   11                      -1
+
+                           +0
+                                  Animal Handling WIS
+                                  Arcana INT
+                                                                                                                                                         === WEAPONS ===
+                                                                                                                                                         Martial Weapons, Simple Weapons
+
+       +0            P     +4     Athletics STR                                                                                                          === TOOLS ===
+                                                                                                  ABILITY SAVE DC                                        Dragonchess Set
+                           +3     Deception CHA
+                           +0     History INT                                                                                                            === LANGUAGES ===
+INTELLIGENCE
+                           -1     Insight WIS                                                                                                            Common, Elvish, Gnomish
+                                                                              30 ft. (Walking)
+   10                P     +5     Intimidation CHA
+                           +0     Investigation INT
+       +0                  -1     Medicine WIS                                                          SPEED
+
+                           +0     Nature INT                                                                                                                             PROFICIENCIES & TRAINING
+
+  WISDOM             P     +1     Perception WIS
+                           +3     Performance CHA                        === ACTIONS ===                                                             === SPECIAL ===
+    9                P     +5     Persuasion CHA
+                                                                         Standard Actions
+                                                                            Attack, Magic, Dash, Disengage, Dodge, Help,
+                                                                                                                                                     Action Surge • 1 / Short Rest
+                                                                                                                                                        On your turn you can take one additional action,
+                                                                         Hide, Ready, Search, Utilize, Opportunity Attack,                           except the Magic action.
+                           +0     Religion INT
+       -1                                                                Grapple, Shove, Improvise, Two-Weapon Fighting,
+                           +4     Sleight of Hand DEX                    Interact with an Object, Study, Influence                                   You can use this feature 1 time(s) until you finish a
+                                                                                                                                                     Short or Long Rest.
+                           +4     Stealth DEX                            === BONUS ACTIONS ===
+ CHARISMA                                                                Second Wind • 2 / Long Rest                                                 Improved Critical
+                           -1     Survival WIS
+                                                                           You can draw upon a limited well of physical and                              Your attack rolls with weapons and Unarmed
+                                                                                                                                                     Strikes can score a Critical Hit on a d20 roll of 19 or
+   17                                                                    mental stamina and regain 1d10+3 HP.
+
+                                                                         You can use this 2 times per Long Rest, and can
+                                                                                                                                                     20.
+
+                                                                         regain one expended use when you finish a Short                             Tactical Mind
+       +3                                                                Rest.                                                                          When you fail an ability check, you can expend a
+                                                                                                                                                     use of Second Wind, and instead of regaining HP, you
+                                     SKILLS                                                                                                   ACTIONS
+
+
+                                                                        NAME                                              HIT            DAMAGE/TYPE                 NOTES
+
+  11         PASSIVE PERCEPTION
+                                                                         Battleaxe                                         +4             1d8+2 Slashing              Martial, Versatile, Topple
+
+                                                                         Dagger                                            +6             1d4+4 Piercing              Simple, Finesse, Light, Thrown, Nick, Range (20/60)
+   9         PASSIVE INSIGHT
+
+                                                                         Shortbow                                          +8             1d6+4 Piercing              Simple, Ammunition, Range, Two-Handed, Vex, Range (80/320)
+
+
+
+  10         PASSIVE INVESTIGATION
+                                                                         Shortsword                                        +6             1d6+4 Piercing              Martial, Finesse, Light, Vex
+
+ Darkvision 60 ft.                                                       Unarmed Strike                                    +4             3 Bludgeoning
+
+
+
+                         SENSES                                                                                                   WEAPON ATTACKS & CANTRIPS
+
+
+                            TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                              Fighter 3                                                                            Wiliams12
+                                                                                             CLASS & LEVEL                                                                        PLAYER NAME
+        Fenlathas
+                                                                                              Elf                                             Soldier                                  (Milestone)
+                CHARACTER NAME                                                               SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+     === FIGHTER FEATURES ===                                             | Champion                                                                 * Elven Lineage Spells • PHB-2024 189
+
+     * Core Fighter Traits • PHB-2024 91                                * Improved Critical • PHB-2024 96                                              | High Elf - Charisma •
+                                                                        Your attack rolls with weapons and Unarmed Strikes
+     * Fighting Style • PHB-2024 91                                     can score a Critical Hit on a d20 roll of 19-20.                             * Fey Ancestry • PHB-2024 190
+     You gain a Fighting Style feat of your choice, and                                                                                              You have Advantage on saving throws you make to
+     whenever you gain a Fighter level, you can replace the               | Special                                                                  avoid or end the Charmed condition.
+     feat you chose with a different Fighting Style feat.
+                                                                        * Remarkable Athlete • PHB-2024 96                                           * Keen Senses • PHB-2024 190
+     * Second Wind • PHB-2024 91                                        You have Advantage on Initiative and Strength                                You have proficiency in the Insight, Perception, or
+     As a Bonus Action, you can draw upon a limited well of             (Athletic) checks.                                                           Survival skill.
+     physical and mental stamina and regain 1d10+3 HP.
+                                                                        Immediately after you score a Critical Hit, you can                          * Trance • PHB-2024 190
+     You can use this 2 times per Long Rest, and can                    move up to half your Speed without provoking                                 You don’t need to sleep, and magic can’t put you to
+     regain one expended use when you finish a Short                    Opportunity Attacks.                                                         sleep. You can finish a Long Rest in 4 hours if you
+     Rest.                                                                                                                                           spend those hours in a trancelike meditation, during
+                                                                                                                                                     which you retain consciousness.
+      | 2 / Long Rest • 1 Bonus Action                                  === ELF SPECIES TRAITS ===
+
+     * Weapon Mastery • PHB-2024 91                                     * Creature Type • PHB-2024 190                                               === FEATS ===
+                                                                        You are a Humanoid.
+     * Action Surge • PHB-2024 91                                                                                                                    * Archery • PHB-2024 209
+     On your turn you can take one additional action,                   * Size • PHB-2024 190                                                        You gain a +2 bonus to attack rolls with Ranged
+     except the Magic action.                                           You are Medium.                                                              weapons.
+
+     You can use this feature 1 time(s) until you finish a              * Speed • PHB-2024 190                                                       * Weapon Mastery • PHB-2024 91
+     Short or Long Rest.                                                Your speed is 30 ft.
+                                                                                                                                                       | Longbow (Slow) •
+      | 1 / Short Rest • Special                                        * Darkvision • PHB-2024 190                                                  Slow. If you hit a creature with a Longbow and deal
+                                                                        You have Darkvision with a range of 60 ft.                                   damage to the creature, you can reduce its Speed by
+     * Tactical Mind • PHB-2024 91                                                                                                                   10 ft. until the start of your next turn. If the creature is
+     When you fail an ability check, you can expend a use               * Elven Lineage • PHB-2024 190                                               hit more than once with this property, the Speed
+     of Second Wind, and instead of regaining HP, you roll              Choose a lineage from the Elven Lineages table. You                          reduction doesn’t exceed 10 ft.
+     1d10 and add the result to the ability check. If the               gain the level 1 benefit of that lineage.
+     check still fails, this use of Second Wind isn’t                                                                                                  | Shortbow (Vex) •
+     expended.                                                            | High Elf Lineage •                                                       Vex. If you hit a creature with a Shortbow and deal
+                                                                        You gain the spells outlined in the Elven Lineages                           damage to it, you have Advantage on your next attack
+      | Special                                                         table, and whenever you finish a Long Rest, you can                          roll against that creature before the end of your next
+                                                                        replace the cantrip at level 1 with a different cantrip                      turn.
+     * Fighter Subclass • PHB-2024 92                                   from the Wizard spell list.
+                                                                                                                                                       | Shortsword (Vex) •
+
+
+                                                                                                FEATURES & TRAITS
+
+
+
+                              NAME                                                            QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+CP          0                 Shield                                                          1              6 lb.             contract for information about a mythical bow - worth1 50G                 --
+
+                              Chain Mail                                                      1              55 lb.
+
+SP          0                 contract for information about a mythical bow - worth1 50G                     --
+
+                              Dagger                                                          1              1 lb.
+EP          0                 Shortbow                                                        1              2 lb.
+
+                              Shortbow                                                        1              2 lb.
+GP         26                 Shortbow                                                        1              2 lb.
+
+                              Shortbow                                                        1              2 lb.
+PP          0                 Shortbow                                                        1              2 lb.
+
+                              Shortbow                                                        1              2 lb.
+      WEIGHT CARRIED
+
+         87.9 lb.             Shortbow                                                        1              2 lb.
+
+        ENCUMBERED            Battleaxe                                                       1              4 lb.             ATTUNED MAGIC ITEMS                                             QTY        WEIGHT
+
+         225 lb.              Shortsword                                                      1              2 lb.
+
+      PUSH/DRAG/LIFT          Shortsword                                                      1              2 lb.
+
+         450 lb.              Arrows                                                          78             3.9 lb.
+
+                                                                                                    EQUIPMENT
+
+
+                                           TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                        Fighter 3                                                                            Wiliams12
+                                                                                       CLASS & LEVEL                                                                        PLAYER NAME
+   Fenlathas
+                                                                                        Elf                                             Soldier                                  (Milestone)
+          CHARACTER NAME                                                               SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+Vex. If you hit a creature with a Shortsword and deal
+damage to it, you have Advantage on your next attack
+roll against that creature before the end of your next
+turn.
+
+ | Vex (Shortbow): 1 Action
+
+ | Slow (Longbow): 1 Action
+
+ | Vex (Shortsword): 1 Action
+
+* Savage Attacker • PHB-2024 201
+Once per turn when you hit a target with a weapon,
+you can roll the weapon’s damage dice twice and use
+either roll against the target.
+
+* Soldier Ability Score Improvements • PHB-2024 185
+
+ | Increase two scores (+2 / +1) •
+
+
+
+
+                                                                                  ADDITIONAL FEATURES & TRAITS
+
+
+
+                        NAME                                                            QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+
+
+
+                                                                                        ADDITIONAL EQUIPMENT
+
+
+                                     TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                        male                           600                      Medium                    184                 70
+                                                                                       GENDER                         AGE                      SIZE                      HEIGHT               WEIGHT
+    Fenlathas                                                                           Chaotic Good                                            ivory                     orange              dark black
+          CHARACTER NAME                                                               ALIGNMENT                     FAITH                     SKIN                      EYES                 HAIR
+
+
+
+
+                                                                        === Allies ===                                                                   sharp-witted, disciplined, fast reflexes,
+                                                                                                                                                         flexible, sharpshooting, charismatic,
+                                                                        Good relations with other nature-aligned poeple
+                                                                                                                                                         empathetic
+                                                                        such as druids, halflings, gnomes...
+
+
+                                                                        === Organizations ===                                                                                PERSONALITY TRAITS
+
+                                                                        none
+                                                                                                                                                         revolts against oppression
+
+                                                                                                                                                                                    IDEALS
+
+
+
+
+                                                                                                                                                                                    BONDS
+
+
+
+                                                                                                                                                         listens to his heart instead of his
+                                                                                                                                                         brain
+
+                                                                                                                                                                                     FLAWS
+              CHARACTER APPEARANCE                                                       ALLIES & ORGANIZATIONS
+
+
+
+
+He spent his 00s and 100s drafted in their king's
+military. Since turning something 200, he had
+deserted and spend the next 200 years fighting as
+sword-to-hire for causes he deemed good.
+
+His adventured lead him to infiltrate a resistance
+called “Silent leaves”, consisting mainly of wood
+elves. It was a group led by the vicious Elevas the
+Slayer, known for killing his own king in order to
+overthrow his rule.
+The group was responsible for the civil war in the
+Southern kingdom. They were planning to
+assasiante the the king of these lands. Fenlathas
+was tasked by the king’s court with gathering intel
+on when and where this plot would take place.
+Their plan was to set a trap for the group and
+strike it hard at the time they expected it the least.
+
+That’s where he fell in love.
+She was an elven princess, fairer that any living
+being had ever seen.
+She was the daughter of the fallen king, enslaved
+by the cruel elf.
+
+They started meeting in secret and developed
+strong feelings for each other.
+Fenlathas decided that once his mission was
+done, they would escape together and live hapilly
+ever after.
+
+But luck didn’t play in their favour. The night the
+two lovers tried to escape together. They were
+planning to rope down a cliff above the Blue river,
+where Fenlathas had prepared a boat for them the
+day before.
+But when they reached the cliff, the found the rope
+missing! They turned in shock to see Elevas and
+his loyal grunts.
+They were surrounded!!!
+Elevas was not keen on losing his priced trophy,
+but was even more keen on causing pain to
+others.
+And Fenlathas had angered him immensely.
+Trying to STEAL from him like that.
+
+               CHARACTER BACKSTORY                                                                                                 ADDITIONAL NOTES
+
+
+                                       TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                        SPELLCASTING                                             SPELL SAVE DC                              SPELL ATTACK
+             SPELLCASTING                                                                  ABILITY                                                                                             BONUS
+             CLASS
+
+
+
+
+PREP SPELL NAME             SOURCE                            SAVE/ATK TIME      RANGE                 COMP   DURATION                          PAGE REF       NOTES
+    === CANTRIPS ===        (At Will)
+
+O   Elementalism            Elven Lineage Spells              --         1A       30 ft./5 ft. Cube V,S       Instantaneous                     PHB-2024 267   5 ft. Cube, V/S
+
+
+    === 1st LEVEL ===
+
+O   Detect Magic [R]        Elven Lineage Spells              --         1A       Self/30 ft. Sphere   V,S    Concentration, up to 10 minutes   PHB-2024 262   D: 10m, 30 ft. Sphere, V/S
+
+O   Detect Magic [R]        Elven Lineage Spells              --         1A       Self/30 ft. Sphere   V,S    Concentration, up to 10 minutes   PHB-2024 262   1/LR, D: 10m, 30 ft. Sphere, V/S
+
+
+
+
+                                                                                         SPELLS
+
+
+
+                            TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+

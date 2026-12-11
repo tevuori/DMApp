@@ -703,4 +703,6 @@ export interface AssistantStatus {
   sources: { mic: 'up' | 'down' | 'off'; sys: 'up' | 'down' | 'off' }
   /** monotonic seconds of the current capture run — renderer anchors t0/t1 with it */
   startedAt: string | null
+  /** hardware-level input warnings from the sidecar watchdog (per source) */
+  sourceWarnings?: Partial<Record<'mic' | 'sys', string>>
 }

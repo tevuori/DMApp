@@ -1,0 +1,452 @@
+                                                                                            Druid 3                                                                             Makaaa
+                                                                                            CLASS & LEVEL                                                                       PLAYER NAME
+   Maka
+                                                                                            Human                                           Acolyte                               (Milestone)
+          CHARACTER NAME                                                                    SPECIES                                        BACKGROUND                             EXPERIENCE POINTS
+
+
+
+
+                            -1    Strength
+                                                                                                                           ARMOR                                Max HP            Current HP          Temp HP
+ STRENGTH                  +2     Dexterity
+                           +1     Constitution                                    +4                                        15                                   21                                       --
+    8                •     +3     Intelligence
+                                                                                                                            CLASS
+                     •     +5     Wisdom                                       INITIATIVE                                                                                         HIT POINTS
+     -1
+                           +0     Charisma
+                                                                                                                                                           Total    3d8                   SUCCESSES
+                           Saving Throw Modifiers
+ DEXTERITY                                                                                                                                                                                     FAILURES
+
+
+   14                                                                                                 DEFENSES                                                       HIT DICE                     DEATH SAVES
+
+
+
+    +2                           SAVING THROWS                                                   HEROIC INSPIRATION
+                                                                                                                                                         === ARMOR ===
+                                                                                                                                                         Light Armor, Medium Armor, Shields
+CONSTITUTION               +2     Acrobatics DEX
+                                                                                                 PROFICIENCY BONUS
+                                                                                                                                                         === WEAPONS ===
+                                                                            +2
+   13                      +3
+
+                           +1
+                                  Animal Handling WIS
+                                  Arcana INT
+                                                                                                                                                         Martial Weapons, Simple Weapons
+
+                                                                                                                                                         === TOOLS ===
+    +1                     -1     Athletics STR                                                                                                          Calligrapher's Supplies, Herbalism Kit
+                                                                                                 ABILITY SAVE DC
+                           +0     Deception CHA
+                                                                                                                                                         === LANGUAGES ===
+                           +1     History INT                                                                                                            Common, Common Sign Language, Druidic,
+INTELLIGENCE
+                     P     +5     Insight WIS                                                                                                            Elvish
+                                                                              30 ft. (Walking)
+   13                      +0     Intimidation CHA
+                           +1     Investigation INT
+    +1               P     +5     Medicine WIS                                                          SPEED
+
+                           +3     Nature INT                                                                                                                             PROFICIENCIES & TRAINING
+                     P
+
+  WISDOM                   +3     Perception WIS
+                           +0     Performance CHA                        === ACTIONS ===                                                             while you’re shape-shifted:
+   17                      +0     Persuasion CHA
+                                                                         Standard Actions
+                                                                            Attack, Magic, Dash, Disengage, Dodge, Help,
+                                                                                                                                                        • You retain your personality, memories, and ability
+                                                                                                                                                     to speak.
+                                                                         Hide, Ready, Search, Utilize, Opportunity Attack,                              • When you assume a Wild Shape form, you gain 3
+                     P     +3     Religion INT
+    +3                                                                   Grapple, Shove, Improvise, Two-Weapon Fighting,                             Temporary HP.
+                           +2     Sleight of Hand DEX                    Interact with an Object, Study, Influence                                      • Your game statistics are replaced by the Beast’s
+                                                                                                                                                     stat block, but you retain your creature type; HP; HP
+                           +2     Stealth DEX                            === BONUS ACTIONS ===                                                       Dice; Int., Wis., and Cha. scores; class features;
+ CHARISMA                                                                Wild Shape • 2 / Long Rest                                                  languages; and feats.
+                     P     +5     Survival WIS
+                                                                            You shape-shift into a Beast form that you have                             • You retain your skill and saving throws and use
+                                                                                                                                                     your Proficiency Bonus for them, and gain any
+   10                                                                    learned for this feature. You stay in that form for 1
+                                                                         hours or until you use Wild Shape again, have the
+                                                                         Incapacitated condition, or die. You can also leave the
+                                                                                                                                                     proficiencies of the creature. If the Beast’s stat block
+                                                                                                                                                     has a higher skill or saving throw modifier, use the one
+                                                                         form early as a Bonus Action.                                               in the stat block.
+    +0                                                                                                                                                  • You can’t cast spells, but shape-shifting doesn’t
+                                                                         Rules While Shape-Shifted. The following rules apply                        break your Concentration.
+                                     SKILLS                                                                                                   ACTIONS
+
+
+                                                                        NAME                                              HIT            DAMAGE/TYPE                 NOTES
+
+  13         PASSIVE PERCEPTION
+                                                                         Staff                                             +1             1d6-1 Bludgeoning           Simple, Versatile, Topple
+
+                                                                         Produce Flame                                     +5             1d8 Fire                    D: 10m, V/S
+  15         PASSIVE INSIGHT
+
+                                                                         Shillelagh                                        +5             1d8+3 Bludgeoning           D: 1m, V/S/M
+  11         PASSIVE INVESTIGATION
+                                                                         Fire Bolt                                         +5             1d10 Fire                   V/S
+
+                                                                         Unarmed Strike                                    +1             0 Bludgeoning
+
+
+
+                         SENSES                                                                                                   WEAPON ATTACKS & CANTRIPS
+
+
+                            TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                               Druid 3                                                                              Makaaa
+                                                                                              CLASS & LEVEL                                                                        PLAYER NAME
+        Maka
+                                                                                               Human                                           Acolyte                                  (Milestone)
+                 CHARACTER NAME                                                               SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+     === DRUID FEATURES ===                                              CR of 1/4 that lack a Fly Speed.
+                                                                           • Level 4: You know 6 four Beast Forms with a max                          * Size • PHB-2024 194
+     * Core Druid Traits • PHB-2024 79                                   CR of 1/2 that lack a Fly Speed.                                             Your Size is Medium or Small, chosen when you select
+                                                                           • Level 8 You know 8 four Beast Forms with a max                           this species.
+     * Spellcasting • PHB-2024 79                                        CR of 1 and can adopt a form that has a Fly Speed.
+                                                                                                                                                      * Speed • PHB-2024 194
+     * Druidic • PHB-2024 80                                               | 2 / Long Rest • 1 Bonus Action                                           Your Speed is 30 ft.
+     You know Druidic and always have Speak with
+     Animals prepared.                                                   * Wild Companion • PHB-2024 81                                               * Resourceful • PHB-2024 194
+                                                                         As a Magic action, you can expend a spell slot or a                          You gain Heroic Inspiration whenever you finish a
+     You can use Druidic to leave hidden message. You                    use of Wild Shape to cast Find Familiar without                              Long Rest.
+     and others who know Druidic automatically spot such a               Material components. When you cast the spell in this
+     message. Others spot the message’s presence with a                  way, the familiar is Fey and disappears when you                             * Skillful • PHB-2024 193
+     successful DC 15 Intelligence (Investigation) check but             finish a Long Rest.                                                          You gain proficiency in one skill of your choice.
+     can’t decipher it without magic.
+                                                                         * Druid Subclass • PHB-2024 81                                               * Versatile • PHB-2024 194
+      | Leave Druidic Message: Special                                                                                                                You gain an Origin feat of your choice.
+                                                                           | Circle of the Land
+     * Primal Order • PHB-2024 80
+     You have dedicated yourself to one of the sacred                    * Circle of the Land Spells • PHB-2024 84                                    === FEATS ===
+     roles.
+                                                                           | Arid Land •                                                              * Alert • PHB-2024 200
+       | Warden • PHB-2024                                                                                                                            Initiative Proficiency. When you roll Initiative, add +2 to
+     Trained for battle, you gain proficiency with Martial               * Land’s Aid • PHB-2024 85                                                   the roll.
+     weapons and training with Medium armor.                             As a Magic action, you can expend a use of Wild
+                                                                         Shape and choose a point within 60 ft. of you. A                             Initiative Swap. Immediately after you roll Initiative, you
+     * Wild Shape • PHB-2024 80                                          10-ft.-radius Sphere is centered on that point; each                         can swap your Initiative with the Initiative of one willing
+     As a Bonus Action, you shape-shift into a Beast form                creature of your choice in the Sphere must make a DC                         ally in the same combat. You can’t make this swap if
+     that you have learned for this feature. You stay in that            13 Con. saving throw, taking 2d6 Necrotic damage on                          you or the ally has the Incapacitated condition.
+     form for 1 hours or until you use Wild Shape again,                 a failed save or half as much on a successful one. One
+     have the Incapacitated condition, or die. You can also              creature of your choice in that area regains 2d6 HP.                         * Acolyte Ability Score Improvements • PHB-2024 178
+     leave the form early as a Bonus Action.
+                                                                           | Land’s Aid: Damage: 1 Action                                               | Increase two scores (+2 / +1) •
+     You can use Wild Shape 2 times per Long Rest, and
+     regain one expended use after finishing a Short Rest.                 | Land’s Aid: Heal: 1 Action                                               * Magic Initiate (Cleric) • PHB-2024 201
+                                                                                                                                                      Two Cantrips. You learn two cantrips of your choice
+     You are able to learn a number of Beast forms as                                                                                                 from the Cleric spell list. Int., Wis., or Cha. is your
+     outlined below, and whenever you finish a Long Rest,                === HUMAN SPECIES TRAITS ===                                                 spellcasting ability for this feat's spells.
+     you can replace one of your known forms with another
+     eligible form.                                                      * Creature Type • PHB-2024 194                                               Level 1 Spell. Choose a level 1 spell from the Cleric
+        • Level 2: You know 4 four Beast Forms with a max                You're a Humanoid.                                                           spell list. You always have that spell prepared. You
+
+
+                                                                                                 FEATURES & TRAITS
+
+
+
+                              NAME                                                             QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+CP          0                 Shield                                                           1              6 lb.             Scimitar                                                        1          3 lb.
+
+                              Leather                                                          1              10 lb.            Oil                                                             2          2 lb.
+
+SP           0                Sickle                                                           1              2 lb.             Rations                                                         10         20 lb.
+
+                              Parchment                                                        10             --                Rope                                                            1          5 lb.
+EP           0                Backpack                                                         1              5 lb.             Bedroll                                                         1          7 lb.
+
+                              Calligrapher's Supplies                                          1              5 lb.             Tinderbox                                                       1          1 lb.
+GP        168                 Robe                                                             1              4 lb.             Torch                                                           10         10 lb.
+
+                              Book                                                             1              5 lb.             Waterskin                                                       1          5 lb.
+PP          0                 Herbalism Kit                                                    1              3 lb.             Goblins usi                                                     8          --
+
+                              Holy Symbol                                                      1              --
+      WEIGHT CARRIED
+
+        101.5 lb.             Staff                                                            1              4 lb.
+
+        ENCUMBERED            Potion of Healing                                                1              0.5 lb.           ATTUNED MAGIC ITEMS                                             QTY        WEIGHT
+
+         120 lb.              Goblins usi                                                      8              --
+
+      PUSH/DRAG/LIFT          Shortbow                                                         1              2 lb.
+
+         240 lb.              Shortbow                                                         1              2 lb.
+
+                                                                                                     EQUIPMENT
+
+
+                                            TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                         Druid 3                                                                              Makaaa
+                                                                                        CLASS & LEVEL                                                                        PLAYER NAME
+   Maka
+                                                                                         Human                                           Acolyte                                  (Milestone)
+          CHARACTER NAME                                                                SPECIES                                         BACKGROUND                               EXPERIENCE POINTS
+
+
+
+
+can cast it once without a spell slot, and you regain the
+ability to cast it in that way when you finish a Long
+Rest. You can also cast the spell using any spell slots
+you have.
+
+Spell Change. Whenever you gain a new level, you
+can replace one of the spells you chose for this feat
+with a different spell of the same level from the chosen
+spell list.
+
+Repeatable. You can take this feat more than once,
+but you must choose a different spell list each time.
+
+ | Wisdom •
+
+
+
+
+                                                                                   ADDITIONAL FEATURES & TRAITS
+
+
+
+                        NAME                                                             QTY            WEIGHT            NAME                                                            QTY        WEIGHT
+
+
+
+
+                                                                                         ADDITIONAL EQUIPMENT
+
+
+                                      TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                       Male                           24                       Medium                    166                 65
+                                                                                      GENDER                         AGE                      SIZE                      HEIGHT               WEIGHT
+    Maka                                                                               Lawful Neutral                The withered              Light warm                Blue                White
+          CHARACTER NAME                                                              ALIGNMENT                     FAITH                     SKIN                      EYES                 HAIR
+
+
+
+
+                                                                       === Allies ===
+                                                                                                                                                        Devoted/fanfic, meticulous,
+                                                                       The witherers
+                                                                                                                                                        persistent, calm, observant
+                                                                       === Organizations ===
+
+                                                                       The withered                                                                                         PERSONALITY TRAITS
+
+
+                                                                                                                                                        Spreading the teaching of the withered,
+                                                                                                                                                        removing the obstacles of natural order
+
+
+                                                                                                                                                                                   IDEALS
+
+
+
+                                                                                                                                                        Withered
+
+                                                                                                                                                                                   BONDS
+
+
+
+                                                                                                                                                        Can't admit being wrong,
+                                                                                                                                                        narrow-minded
+
+                                                                                                                                                                                    FLAWS
+              CHARACTER APPEARANCE                                                      ALLIES & ORGANIZATIONS
+
+
+
+
+I was only a boy when I was chosen by The
+withered and taken to a secluded sanctuary.
+There, I underwent a sacred ritual that awakened
+my connection to nature and set me on the path of
+a druid. When the ritual was complete, my hair
+had turned white. In the sanctuary they taught me
+that life and death are part of the same cycle. Life
+is often filled with suffering, but death is not to be
+feared. It is a return to nature and a release from
+pain. After years of training, I was sent into the
+world to spread the teachings of The withered and
+find suitable place for new church.
+
+
+
+
+               CHARACTER BACKSTORY                                                                                                ADDITIONAL NOTES
+
+
+                                      TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                                               WIS                                                        13                                     +5
+      Druid
+                                                                                                        SPELLCASTING                                              SPELL SAVE DC                              SPELL ATTACK
+                 SPELLCASTING                                                                              ABILITY                                                                                              BONUS
+                 CLASS
+
+
+
+
+PREP SPELL NAME                     SOURCE                            SAVE/ATK TIME            RANGE                   COMP    DURATION                          PAGE REF       NOTES
+    === CANTRIPS ===                (At Will)
+
+O   Shillelagh                      Druid                             +5            1BA        Self                    V,S,M   1 minute                          PHB-2024 316   D: 1m, V/S/M
+
+O   Produce Flame                   Druid                             +5            1BA        Self                    V,S     10 minutes                        PHB-2024 308   D: 10m, V/S
+
+O   Guidance                        Magic Initiate (Cleric)           --            1A         Touch                   V,S     Concentration, up to 1 minute     PHB-2024 282   D: 1m, V/S
+
+O   Thaumaturgy                     Magic Initiate (Cleric)           --            1A         30 ft.                  V       1 minute                          PHB-2024 333   D: 1m, V
+
+O   Fire Bolt                       Circle of the Land Spells         +5            1A         120 ft.                 V,S     Instantaneous                     PHB-2024 274   V/S
+
+
+    === 1st LEVEL ===               4 Slots OOOO
+
+O   Cure Wounds                     Druid                             --            1A         Touch                   V,S     Instantaneous                     PHB-2024 259   V/S
+
+O   Animal Friendship               Druid                             WIS 13        1A         30 ft.                  V,S,M   24 hours                          PHB-2024 239   D: 24h, V/S/M
+
+O   Detect Poison and Disease [R]   Druid                             --            1A         Self/30 ft. Sphere      V,S,M   Concentration, up to 10 minutes   PHB-2024 262   D: 10m, 30 ft. Sphere, V/S/M
+
+O   Thunderwave                     Druid                             CON 13 1A                Self/15 ft. Cube V,S            Instantaneous                     PHB-2024 334   15 ft. Cube, V/S
+
+O   Entangle                        Druid                             STR 13 1A                90 ft./20 ft. Square    V,S     Concentration, up to 1 minute     PHB-2024 268   D: 1m, 20 ft. Square, V/S
+
+O   Absorb Elements                 Druid                             --            1R         Self                    S       1 round                           EE 150         D: 1Rnd, S
+
+O   Beast Bond                      Druid                             --            1A         Touch                   V,S,M   Concentration, up to 10 minutes   EE 150         D: 10m, V/S/M
+
+O   Earth Tremor                    Druid                             DEX 13 1A                10 ft.                  V,S     Instantaneous                     EE 155         V/S
+
+O   Ice Knife                       Druid                             DEX 13 / +5   1A         60 ft./5 ft. Sphere     S,M     Instantaneous                     EE 157         5 ft. Sphere, S/M
+
+O   Faerie Fire                     Druid                             DEX 13 1A                60 ft./20 ft. Cube V            Concentration, up to 1 minute     PHB-2024 271   D: 1m, 20 ft. Cube, V
+
+O   Fog Cloud                       Druid                             --            1A         120 ft./20 ft. Sphere   V,S     Concentration, up to 1 hour       PHB-2024 276   D: 1h, 20 ft. Sphere, V/S
+
+O   Protection from Evil and Good   Druid                             --            1A         Touch                   V,S,M   Concentration, up to 10 minutes   PHB-2024 309   D: 10m, V/S/M
+
+O   Purify Food and Drink [R]       Druid                             --            1A + 10m   10 ft./5 ft. Sphere     V,S     Instantaneous                     PHB-2024 310   5 ft. Sphere, V/S
+
+O   Goodberry                       Druid                             --            1A         Self                    V,S,M   24 hours                          PHB-2024 280   D: 24h, V/S/M
+
+O   Charm Person                    Druid                             WIS 13        1A         30 ft.                  V,S     1 hour                            PHB-2024 249   D: 1h, V/S
+
+O   Jump                            Druid                             --            1BA        Touch                   V,S,M   1 minute                          PHB-2024 290   D: 1m, V/S/M
+
+O   Longstrider                     Druid                             --            1A         Touch                   V,S,M   1 hour                            PHB-2024 293   D: 1h, V/S/M
+
+O   Speak with Animals [R]          Druid                             --            1A + 10m   Self                    V,S     10 minutes                        PHB-2024 318   D: 10m, V/S
+
+O   Create or Destroy Water         Druid                             --            1A         30 ft./30 ft. Cube V,S,M        Instantaneous                     PHB-2024 258   30 ft. Cube, V/S/M
+
+O   Detect Magic [R]                Druid                             --            1A + 10m   Self/30 ft. Sphere      V,S     Concentration, up to 10 minutes   PHB-2024 262   D: 10m, 30 ft. Sphere, V/S
+
+O   Healing Word                    Druid                             --            1BA        60 ft.                  V       Instantaneous                     PHB-2024 284   V
+
+O   Ice Knife                       Druid                             DEX 13 / +5   1A         60 ft./5 ft. Sphere     S,M     Instantaneous                     PHB-2024 287   5 ft. Sphere, S/M
+
+O   Healing Word                    Magic Initiate (Cleric)           --            1BA        60 ft.                  V       Instantaneous                     PHB-2024 284   1/LR, V
+
+O   Burning Hands                   Circle of the Land Spells         DEX 13 1A                Self/15 ft. Cone V,S            Instantaneous                     PHB-2024 248   15 ft. Cone, V/S
+
+P   Speak with Animals [R]          Druidic (Always Prepared)         --            1A         Self                    V,S     10 minutes                        PHB-2024 318   D: 10m, V/S
+
+O   Find Familiar [R]               Wild Companion                    --            1A         10 ft.                  V,S,M   Instantaneous                     PHB-2024 272   V/S/M
+
+
+    === 2nd LEVEL ===               2 Slots OO
+
+O   Dust Devil                      Druid                             STR 13 1A                60 ft./5 ft. Cube V,S,M         Concentration, up to 1 minute     EE 154         D: 1m, 5 ft. Cube, V/S/M
+
+O   Earthbind                       Druid                             STR 13 1A                300 ft.                 V       Concentration, up to 1 minute     EE 154         D: 1m, V
+
+O   Skywrite [R]                    Druid                             --            1A + 10m   Sight                   V,S     Concentration, up to 1 hour       EE 165         D: 1h, V/S
+
+O   Warding Wind                    Druid                             --            1A         Self/10 ft. Sphere      V       Concentration, up to 10 minutes   EE 170         D: 10m, 10 ft. Sphere, V
+
+O   Aid                             Druid                             --            1A         30 ft.                  V,S,M   8 hours                           PHB-2024 239   D: 8h, V/S/M
+
+O   Pass without Trace              Druid                             --            1A         Self/30 ft. Emanation   V,S,M   Concentration, up to 1 hour       PHB-2024 303   D: 1h, 30 ft. Emanation, V/S/M
+
+O   Animal Messenger [R]            Druid                             CHA 13        1A + 10m   30 ft.                  V,S,M   24 hours                          PHB-2024 240   D: 24h, V/S/M
+
+O   Augury [R]                      Druid                             --            11m        Self                    V,S,M   Instantaneous                     PHB-2024 244   V/S/M
+
+O   Find Traps                      Druid                             --            1A         120 ft.                 V,S     Instantaneous                     PHB-2024 273   V/S
+
+O   Flame Blade                     Druid                             +5            1BA        Self                    V,S,M   Concentration, up to 10 minutes   PHB-2024 275   D: 10m, V/S/M
+
+O   Barkskin                        Druid                             --            1BA        Touch                   V,S,M   1 hour                            PHB-2024 245   D: 1h, V/S/M
+
+O   Protection from Poison          Druid                             --            1A         Touch                   V,S     1 hour                            PHB-2024 310   D: 1h, V/S
+
+O   Flaming Sphere                  Druid                             DEX 13 1A                60 ft./5 ft. Sphere     V,S,M   Concentration, up to 1 minute     PHB-2024 275   D: 1m, 5 ft. Sphere, V/S/M
+
+O   Locate Animals or Plants [R]    Druid                             --            1A + 10m   Self                    V,S,M   Instantaneous                     PHB-2024 292   V/S/M
+
+
+                                                                                                        SPELLS
+
+
+
+                                    TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+                                                                                                   WIS                                                        13                                        +5
+      Druid
+                                                                                            SPELLCASTING                                               SPELL SAVE DC                                SPELL ATTACK
+              SPELLCASTING                                                                     ABILITY                                                                                                 BONUS
+              CLASS
+
+
+
+
+PREP SPELL NAME              SOURCE                            SAVE/ATK TIME      RANGE                     COMP    DURATION                          PAGE REF       NOTES
+O   Locate Object            Druid                             --         1A       Self                     V,S,M   Concentration, up to 10 minutes   PHB-2024 293   D: 10m, V/S/M
+
+O   Lesser Restoration       Druid                             --         1BA      Touch                    V,S     Instantaneous                     PHB-2024 291   V/S
+
+O   Continual Flame          Druid                             --         1A       Touch                    V,S,M   Until dispelled                   PHB-2024 256   D: Until Dispelled, V/S/M
+
+O   Spike Growth             Druid                             --         1A       150 ft./20 ft. Sphere    V,S,M   Concentration, up to 10 minutes   PHB-2024 318   D: 10m, 20 ft. Sphere, V/S/M
+
+O   Darkvision               Druid                             --         1A       Touch                    V,S,M   8 hours                           PHB-2024 260   D: 8h, V/S/M
+
+O   Moonbeam                 Druid                             CON 13 1A           120 ft./5 ft. Cylinder   V,S,M   Concentration, up to 1 minute     PHB-2024 300   D: 1m, 5 ft. Cylinder, V/S/M
+
+O   Gust of Wind             Druid                             STR 13 1A           Self                     V,S,M   Concentration, up to 1 minute     PHB-2024 282   D: 1m, V/S/M
+
+O   Heat Metal               Druid                             CON 13 1A           60 ft.                   V,S,M   Concentration, up to 1 minute     PHB-2024 284   D: 1m, V/S/M
+
+O   Hold Person              Druid                             WIS 13     1A       60 ft.                   V,S,M   Concentration, up to 1 minute     PHB-2024 286   D: 1m, V/S/M
+
+O   Enhance Ability          Druid                             --         1A       Touch                    V,S,M   Concentration, up to 1 hour       PHB-2024 268   D: 1h, V/S/M
+
+O   Enlarge/Reduce           Druid                             CON 13     1A       30 ft.                   V,S,M   Concentration, up to 1 minute     PHB-2024 268   D: 1m, V/S/M
+
+O   Blur                     Circle of the Land Spells         --         1A       Self                     V       Concentration, up to 1 minute     PHB-2024 248   D: 1m, V
+
+
+
+
+                                                                                            SPELLS
+
+
+
+                             TM & © 2018 Wizards of the Coast LLC. ©2018 D&D Beyond | All Rights Reserved. Permission is granted to photo copy this document for personal use.
+
