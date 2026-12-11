@@ -140,6 +140,15 @@ profil (`llmAssistant`: baseUrl/apiKey/model zvlášť), health-check endpointu,
 prompty pro malé modely psát striktněji (krátké, explicitní JSON schema, málo
 kognitivního branching).
 
+**IMPLEMENTOVÁNO 2026-12-11**: druhý LLM profil pro ticky je hotový —
+`assistant.tickBaseUrl` / `tickApiKey` / `tickModel` v Nastavení včetně tlačítka
+„Otestovat tick endpoint". Prázdné `tickBaseUrl` = hlavní profil pro všechno.
+Prázdný `tickApiKey` = neposílá se Authorization header (lokální servery ho
+nevyžadují). Ticky i rolling-memory updater jdou přes tick profil; manuální
+hinty, NPC/enemy generování a debrief zůstávají na hlavním profilu. Lokální
+runtime: ollama serve (`qwen3:4b` / `gemma3:4b`) nebo llama.cpp llama-server —
+oba OpenAI-compatible na :11434/:8080.
+
 ---
 
 ## 3. Architektura

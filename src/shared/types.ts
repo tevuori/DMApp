@@ -688,6 +688,11 @@ export interface AssistantSettings {
   memoryTickInterval: number
   /** opt-in experiment: scan hlásí deklarované herní akce s pravidlovými poznámkami */
   experimentActions: boolean
+  /** samostatný endpoint pro kontinuální ticky — typicky lokální llama-server/LM Studio.
+   * Prázdné = použije se hlavní llm profil. */
+  tickBaseUrl: string
+  /** api klíč pro tick endpoint — u lokálních serverů nech prázdné */
+  tickApiKey: string
 }
 
 export type AssistantSidecarState = 'off' | 'starting' | 'ready' | 'error'

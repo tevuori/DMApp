@@ -286,6 +286,8 @@ const api = {
   assistantCorrectionDelete: (id: number): Promise<boolean> =>
     ipcRenderer.invoke('assistant:correctionDelete', id),
   assistantHealth: (): Promise<AssistantHealthItem[]> => ipcRenderer.invoke('assistant:health'),
+  llmTestEndpoint: (baseUrl: string, apiKey: string, model: string): Promise<{ ok: boolean; content: string; error?: string }> =>
+    ipcRenderer.invoke('llm:testEndpoint', baseUrl, apiKey, model),
   assistantContinuous: (): Promise<ContinuousState> => ipcRenderer.invoke('assistant:continuous'),
   assistantMemory: (sessionId?: number): Promise<string> => ipcRenderer.invoke('assistant:memory', sessionId),
   onAssistantContinuous: (cb: (state: ContinuousState) => void) => {

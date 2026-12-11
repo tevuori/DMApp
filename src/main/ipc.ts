@@ -174,7 +174,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         tickBudgetTokens: next.assistant?.tickBudgetTokens ?? cur.assistant.tickBudgetTokens,
         tickModel: next.assistant?.tickModel ?? cur.assistant.tickModel,
         memoryTickInterval: next.assistant?.memoryTickInterval ?? cur.assistant.memoryTickInterval,
-        experimentActions: next.assistant?.experimentActions ?? cur.assistant.experimentActions
+        experimentActions: next.assistant?.experimentActions ?? cur.assistant.experimentActions,
+        tickBaseUrl: next.assistant?.tickBaseUrl ?? cur.assistant.tickBaseUrl,
+        tickApiKey: next.assistant?.tickApiKey ?? cur.assistant.tickApiKey
       }
     }
     saveSettings(merged)
@@ -734,6 +736,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return true
   })
   ipcMain.handle('assistant:health', () => assistantHealthCheck())
+  ipcMain.handle('llm:testEndpoint', async (_e, baseUrl: string, apiKey: string, model: string) => {
+    const useModel = model.trim() || getSettings().llm.model
+    return llmChat([{ role: 'user', content: 'Odpověz jedním slovem: ok' }], useModel, {
+      baseUrl,
+      apiKey
+    })
+  })
   ipcMain.handle('assistant:continuous', () => continuousState())
   ipcMain.handle('assistant:memory', (_e, sessionId?: number) => {
     const id = sessionId ?? getActiveSession()?.id

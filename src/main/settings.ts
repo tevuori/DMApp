@@ -36,7 +36,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     tickBudgetTokens: 500000,
     tickModel: '',
     memoryTickInterval: 10,
-    experimentActions: false
+    experimentActions: false,
+    tickBaseUrl: '',
+    tickApiKey: ''
   }
 }
 

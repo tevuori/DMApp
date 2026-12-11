@@ -24,6 +24,8 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [tickBudgetTokens, setTickBudgetTokens] = useState(500000)
   const [tickModel, setTickModel] = useState('')
   const [experimentActions, setExperimentActions] = useState(false)
+  const [tickBaseUrl, setTickBaseUrl] = useState('')
+  const [tickApiKey, setTickApiKey] = useState('')
   const [health, setHealth] = useState<{ label: string; ok: boolean; detail: string }[] | null>(null)
   const [status, setStatus] = useState('')
 
@@ -46,6 +48,8 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setTickBudgetTokens(s.assistant?.tickBudgetTokens ?? 500000)
       setTickModel(s.assistant?.tickModel ?? '')
       setExperimentActions(s.assistant?.experimentActions ?? false)
+      setTickBaseUrl(s.assistant?.tickBaseUrl ?? '')
+      setTickApiKey(s.assistant?.tickApiKey ?? '')
     })
   }, [])
 
@@ -57,12 +61,26 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       aiSafety: { autoApprove, dryRun, snapshotKeep },
       generation: cur.generation,
       dungeonRevealer: cur.dungeonRevealer,
-      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel, experimentActions },
+      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel, experimentActions, tickBaseUrl, tickApiKey },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
     setStatus('Uloženo.')
     onSaved()
     setTimeout(onClose, 400)
+  }
+
+  const testTickEndpoint = async (): Promise<void> => {
+    if (!tickBaseUrl.trim()) {
+      setStatus('Tick endpoint je prázdný — použije se hlavní LLM profil.')
+      return
+    }
+    setStatus('Testuji tick endpoint…')
+    try {
+      const res = await window.api.llmTestEndpoint(tickBaseUrl.trim(), tickApiKey, tickModel.trim())
+      setStatus(res.ok ? `Tick endpoint OK: ${res.content.slice(0, 50)}` : `Tick endpoint chyba: ${res.error}`)
+    } catch (err) {
+      setStatus(`Test selhal: ${err}`)
+    }
   }
 
   const runHealth = async (): Promise<void> => {
@@ -178,6 +196,17 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
             <span>Model pro kontinuální scany (prázdné = hlavní model; sem patří levný/lokální)</span>
             <input value={tickModel} onChange={(e) => setTickModel(e.target.value)} placeholder="např. gpt-5-nano nebo lokální gemma" />
           </label>
+          <label className="field">
+            <span>Tick endpoint URL (prázdné = hlavní profil; pro lokální server např. http://127.0.0.1:8080/v1)</span>
+            <input value={tickBaseUrl} onChange={(e) => setTickBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8080/v1" />
+          </label>
+          <label className="field">
+            <span>Tick endpoint API klíč (u lokálního serveru nech prázdné)</span>
+            <input type="password" value={tickApiKey} onChange={(e) => setTickApiKey(e.target.value)} placeholder="—" />
+          </label>
+          <button type="button" className="ghost" onClick={testTickEndpoint}>
+            Otestovat tick endpoint
+          </button>
           <label className="check-field" title="Experiment: scan hlásí deklarované herní akce (útok, pohyb, kouzlo) s pravidlovými poznámkami. Může občas šumět.">
             <input type="checkbox" checked={experimentActions} onChange={(e) => setExperimentActions(e.target.checked)} />
             experiment: detekce herních akcí z transcriptu

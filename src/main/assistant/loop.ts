@@ -30,7 +30,7 @@ import {
   upsertEntity,
   upsertSessionMemory
 } from '../db'
-import { llmChat } from '../llm'
+import { llmChat, type LlmEndpoint } from '../llm'
 import { getSettings } from '../settings'
 import {
   buildMemoryMessages,
@@ -66,6 +66,13 @@ export function initContinuousLoop(resolveWindow: GetWindow): void {
 
 function pushState(): void {
   getWindow()?.webContents.send('assistant:continuous', continuousState())
+}
+
+/** build the endpoint override for tick/memory calls — returns undefined when the
+ * tick profile should fall back to the main llm settings */
+function tickEndpoint(settings: { tickBaseUrl: string; tickApiKey: string }): LlmEndpoint | undefined {
+  if (!settings.tickBaseUrl.trim()) return undefined
+  return { baseUrl: settings.tickBaseUrl.trim(), apiKey: settings.tickApiKey }
 }
 
 export function continuousState(): ContinuousState {
@@ -219,7 +226,8 @@ async function runTick(): Promise<void> {
       { role: 'user', content: user }
     ]
     const model = settings.tickModel || undefined
-    const res = await llmChat(messages, model)
+    const endpoint = tickEndpoint(settings)
+    const res = await llmChat(messages, model, endpoint)
     state.llmTicks++
     state.lastTickAt = new Date().toISOString()
     if (!res.ok) {
@@ -315,7 +323,7 @@ async function runTick(): Promise<void> {
     // 9) rolling memory condensation — every ~10th LLM tick (configurable),
     // when new material exists
     if (state.llmTicks % Math.max(1, settings.memoryTickInterval) === 0) {
-      void updateRollingMemory(state, model)
+      void updateRollingMemory(state, model, endpoint)
     }
     pushState()
   } catch (err) {
@@ -325,7 +333,7 @@ async function runTick(): Promise<void> {
   }
 }
 
-async function updateRollingMemory(state: LoopState, model?: string): Promise<void> {
+async function updateRollingMemory(state: LoopState, model?: string, endpoint?: LlmEndpoint): Promise<void> {
   try {
     const memory = getSessionMemory(state.sessionId)
     const watermark = memory?.last_segment_id ?? 0
@@ -340,7 +348,8 @@ async function updateRollingMemory(state: LoopState, model?: string): Promise<vo
         { role: 'system', content: system },
         { role: 'user', content: user }
       ],
-      model
+      model,
+      endpoint
     )
     if (!res.ok || !res.content.trim()) return
     const newestId = newSegments[newSegments.length - 1].id

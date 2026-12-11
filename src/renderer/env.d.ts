@@ -242,6 +242,7 @@ export interface DmApi {
   assistantCorrectionAdd: (campaignId: string, mishearing: string, canonical: string) => Promise<boolean>
   assistantCorrectionDelete: (id: number) => Promise<boolean>
   assistantHealth: () => Promise<AssistantHealthItem[]>
+  llmTestEndpoint: (baseUrl: string, apiKey: string, model: string) => Promise<{ ok: boolean; content: string; error?: string }>
 assistantContinuous(): Promise<ContinuousState>
   assistantMemory(sessionId?: number): Promise<string>
   onAssistantContinuous(cb: (state: ContinuousState) => void): () => void

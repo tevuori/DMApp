@@ -22,6 +22,12 @@ export interface LlmResult {
   usage?: TokenUsage
 }
 
+export interface LlmEndpoint {
+  baseUrl: string
+  /** may be empty for local servers — then no Authorization header is sent */
+  apiKey: string
+}
+
 interface RawResponse {
   ok: boolean
   model: string
@@ -51,9 +57,16 @@ function logLlm(kind: string, model: string, prompt: string, response: string): 
  * Works against api.openai.com, opencode /inference, OpenRouter, LM Studio, …
  * — anything that speaks POST {baseUrl}/chat/completions.
  */
-async function rawChat(messages: ChatMessage[], model: string, withTools: boolean): Promise<RawResponse> {
-  const { baseUrl, apiKey } = getSettings().llm
-  if (!apiKey) {
+async function rawChat(
+  messages: ChatMessage[],
+  model: string,
+  withTools: boolean,
+  endpoint?: LlmEndpoint
+): Promise<RawResponse> {
+  const fallback = getSettings().llm
+  const baseUrl = endpoint?.baseUrl || fallback.baseUrl
+  const apiKey = endpoint ? endpoint.apiKey : fallback.apiKey
+  if (!endpoint && !apiKey) {
     return { ok: false, model, error: 'Chybí API klíč — nastav ho v Nastavení.' }
   }
   try {
@@ -61,7 +74,7 @@ async function rawChat(messages: ChatMessage[], model: string, withTools: boolea
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
       },
       body: JSON.stringify({
         model,
@@ -152,9 +165,9 @@ async function rawChatStream(
 }
 
 /** Plain chat without tools. */
-export async function llmChat(messages: ChatMessage[], model?: string): Promise<LlmResult> {
+export async function llmChat(messages: ChatMessage[], model?: string, endpoint?: LlmEndpoint): Promise<LlmResult> {
   const useModel = model || getSettings().llm.model
-  const res = await rawChat(messages, useModel, false)
+  const res = await rawChat(messages, useModel, false, endpoint)
   const content = res.message?.content ?? ''
   if (res.ok) logLlm('chat', useModel, JSON.stringify(messages), content)
   return res.ok
