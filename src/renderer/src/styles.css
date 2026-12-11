@@ -2656,3 +2656,26 @@ button.assistant-src:hover { background: var(--bg-hover); }
 .assistant-hint-body { font-size: 13px; line-height: 1.5; }
 .assistant-hint-body p:first-child { margin-top: 0; }
 .assistant-hint-body p:last-child { margin-bottom: 0; }
+
+/* --- continuous loop controls (phase 3) --- */
+.assistant-continuous {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.assistant-cont-toggle {
+  font-size: 12px;
+  padding: 3px 9px;
+  min-height: 0;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.assistant-cont-toggle.on {
+  border-color: #4a6b42;
+  color: #7dbb6f;
+}
+.assistant-cont-toggle:hover { background: var(--bg-hover); }
+.assistant-cont-stats { font-size: 11.5px; }

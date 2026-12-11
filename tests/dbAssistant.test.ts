@@ -49,6 +49,33 @@ test('assistant hints persist with status workflow and campaign ordering', async
     assert.equal(db.getAssistantHint(id2)?.status, 'accepted')
     assert.equal(db.listAssistantHints('c1').length, 1)
 
+    // ---- phase 3: usage accounting + rolling session memory ----
+    db.insertAssistantUsage({ session_id: sessionId, campaign: 'c1', kind: 'tick', model: 'm', prompt_tokens: 100, completion_tokens: 20 })
+    db.insertAssistantUsage({ session_id: sessionId, campaign: 'c1', kind: 'memory', model: 'm', prompt_tokens: 300, completion_tokens: 60 })
+    db.insertAssistantUsage({ session_id: sessionId, campaign: 'c1', kind: 'manual', model: 'm', prompt_tokens: 999, completion_tokens: 999 })
+    const usage = db.sumAssistantUsage(sessionId)
+    // manual is excluded from the autonomous budget
+    assert.deepEqual(usage, { prompt: 400, completion: 80 })
+
+    assert.equal(db.getSessionMemory(sessionId), null)
+    db.upsertSessionMemory({ session_id: sessionId, campaign: 'c1', summary: 'první shrnutí', last_segment_id: 5 })
+    const mem1 = db.getSessionMemory(sessionId)
+    assert.equal(mem1?.summary, 'první shrnutí')
+    assert.equal(mem1?.last_segment_id, 5)
+    db.upsertSessionMemory({ session_id: sessionId, campaign: 'c1', summary: 'kondenzovanější shrnutí', last_segment_id: 12 })
+    const mem2 = db.getSessionMemory(sessionId)
+    assert.equal(mem2?.summary, 'kondenzovanější shrnutí')
+    assert.equal(mem2?.last_segment_id, 12)
+
+    // watermark-based transcript pagination for the memory updater
+    db.insertTranscriptSegment({ session_id: sessionId, campaign: 'c1', source: 'sys', t0: 1, t1: 2, text: 'první', wall: '' })
+    db.insertTranscriptSegment({ session_id: sessionId, campaign: 'c1', source: 'mic', t0: 3, t1: 4, text: 'druhý', wall: '' })
+    const allSegs = db.listTranscriptSegments('c1', { sessionId })
+    assert.equal(allSegs.length, 2)
+    const since = db.listTranscriptSince(sessionId, allSegs[0].id)
+    assert.equal(since.length, 1)
+    assert.equal(since[0].text, 'druhý')
+
     db.endSession(sessionId)
   } finally {
     rmSync(userData, { recursive: true, force: true })

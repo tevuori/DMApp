@@ -28,6 +28,8 @@ import type {
   AssistantHint,
   AssistantHintKind,
   AssistantHintStatus
+,
+  ContinuousState
 } from '../shared/types'
 
 const api = {
@@ -273,6 +275,14 @@ const api = {
     const handler = (_e: unknown, busy: boolean): void => cb(busy)
     ipcRenderer.on('assistant:hintBusy', handler)
     return () => ipcRenderer.removeListener('assistant:hintBusy', handler)
+  },
+  // --- continuous loop (phase 3) ---
+  assistantContinuous: (): Promise<ContinuousState> => ipcRenderer.invoke('assistant:continuous'),
+  assistantMemory: (sessionId?: number): Promise<string> => ipcRenderer.invoke('assistant:memory', sessionId),
+  onAssistantContinuous: (cb: (state: ContinuousState) => void) => {
+    const handler = (_e: unknown, state: ContinuousState): void => cb(state)
+    ipcRenderer.on('assistant:continuous', handler)
+    return () => ipcRenderer.removeListener('assistant:continuous', handler)
   }
 }
 

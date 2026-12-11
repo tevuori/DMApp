@@ -74,6 +74,7 @@ test('SQLite session log records manual and automatic events only while active',
         generation: { geminiBridgePath: '/nonexistent', timeoutSec: 60 },
         dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
         assistant: {
+          ...settings.DEFAULT_SETTINGS.assistant,
           pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
           micDevice: 'off', sysDevice: 'off', autoStartWithSession: false
         }
@@ -105,6 +106,7 @@ test('SQLite session log records manual and automatic events only while active',
         generation: { geminiBridgePath: '/nonexistent', timeoutSec: 60 },
         dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
         assistant: {
+          ...settings.DEFAULT_SETTINGS.assistant,
           pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
           micDevice: 'off', sysDevice: 'off', autoStartWithSession: false
         }

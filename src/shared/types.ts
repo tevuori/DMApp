@@ -597,10 +597,25 @@ export interface MonsterStatblock {
 export type TranscriptSource = 'mic' | 'sys'
 
 /** one decoded speech segment from the STT sidecar */
-/** quick-action kinds the AI assistant can generate on demand (phase 2) */
-export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice'
+/** quick-action kinds the AI assistant can generate on demand (phase 2);
+ * 'auto' marks hints produced autonomously by the continuous loop (phase 3) */
+export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice' | 'auto'
 
 export type AssistantHintStatus = 'new' | 'accepted' | 'dismissed'
+
+/** live status of the continuous assistant loop (phase 3) */
+export interface ContinuousState {
+  running: boolean
+  enabled: boolean
+  /** human-readable reason when not running */
+  reason: string
+  ticks: number
+  budgetUsed: number
+  budgetCap: number
+  lastTickAt: string | null
+  memoryChars: number
+  memorySummary: string
+}
 
 export interface AssistantHint {
   id: number
@@ -643,6 +658,18 @@ export interface AssistantSettings {
   sysDevice: string
   /** start listening automatically when a session timer starts */
   autoStartWithSession: boolean
+  /** continuous loop: autonomous scans of the transcript (phase 3) */
+  continuousEnabled: boolean
+  /** interval scan cadence in seconds (only fires when new transcript/events exist) */
+  tickIntervalSec: number
+  /** hard per-session token cap for autonomous activity (ticks + memory) */
+  tickBudgetTokens: number
+  /** model override for continuous ticks/memory — empty = the main llm.model.
+   * A cheap small model (or local LM Studio endpoint) belongs here */
+  tickModel: string
+  /** rolling memory condensation cadence — every Nth LLM tick. Hidden tuning
+   * knob (not in the settings UI); integration tests lower it */
+  memoryTickInterval: number
 }
 
 export type AssistantSidecarState = 'off' | 'starting' | 'ready' | 'error'

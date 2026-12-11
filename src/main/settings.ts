@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import type { AppSettings } from '../shared/types'
 
-const DEFAULTS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   workspaceRoot: '/home/tevuori/Documents/DnD',
   llm: {
     // OpenAI-compatible endpoint; swap for opencode/OpenRouter/local anytime
@@ -30,7 +30,12 @@ const DEFAULTS: AppSettings = {
     vadModel: `${process.env.HOME ?? ''}/.config/dmapp/models/silero_vad.onnx`,
     micDevice: 'auto',
     sysDevice: 'auto',
-    autoStartWithSession: true
+    autoStartWithSession: true,
+    continuousEnabled: false,
+    tickIntervalSec: 75,
+    tickBudgetTokens: 500000,
+    tickModel: '',
+    memoryTickInterval: 10
   }
 }
 
@@ -46,22 +51,22 @@ export function getSettings(): AppSettings {
     const raw = readFileSync(settingsPath(), 'utf-8')
     const parsed = JSON.parse(raw)
     cache = {
-      ...DEFAULTS,
+      ...DEFAULT_SETTINGS,
       ...parsed,
-      llm: { ...DEFAULTS.llm, ...(parsed.llm ?? {}) },
-      aiSafety: { ...DEFAULTS.aiSafety, ...(parsed.aiSafety ?? {}) },
-      generation: { ...DEFAULTS.generation, ...(parsed.generation ?? {}) },
-      dungeonRevealer: { ...DEFAULTS.dungeonRevealer, ...(parsed.dungeonRevealer ?? {}) },
-      assistant: { ...DEFAULTS.assistant, ...(parsed.assistant ?? {}) }
+      llm: { ...DEFAULT_SETTINGS.llm, ...(parsed.llm ?? {}) },
+      aiSafety: { ...DEFAULT_SETTINGS.aiSafety, ...(parsed.aiSafety ?? {}) },
+      generation: { ...DEFAULT_SETTINGS.generation, ...(parsed.generation ?? {}) },
+      dungeonRevealer: { ...DEFAULT_SETTINGS.dungeonRevealer, ...(parsed.dungeonRevealer ?? {}) },
+      assistant: { ...DEFAULT_SETTINGS.assistant, ...(parsed.assistant ?? {}) }
     }
   } catch {
     cache = {
-      ...DEFAULTS,
-      llm: { ...DEFAULTS.llm },
-      aiSafety: { ...DEFAULTS.aiSafety },
-      generation: { ...DEFAULTS.generation },
-      dungeonRevealer: { ...DEFAULTS.dungeonRevealer },
-      assistant: { ...DEFAULTS.assistant }
+      ...DEFAULT_SETTINGS,
+      llm: { ...DEFAULT_SETTINGS.llm },
+      aiSafety: { ...DEFAULT_SETTINGS.aiSafety },
+      generation: { ...DEFAULT_SETTINGS.generation },
+      dungeonRevealer: { ...DEFAULT_SETTINGS.dungeonRevealer },
+      assistant: { ...DEFAULT_SETTINGS.assistant }
     }
   }
   return cache!

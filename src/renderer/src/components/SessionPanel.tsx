@@ -351,6 +351,9 @@ export function SessionPanel({
       : 'Žádný live log — použij hlavně doplňující ruční poznámky.'
     const facts = await window.api.listCanon(campaignId)
     const canon = facts.filter((f) => f.status === 'confirmed').map((f) => `- ${f.fact}`).join('\n')
+    // rolling memory of what was actually SAID at the table (continuous assistant,
+    // phase 3) — the live log only knows clicks, the transcript knows the game
+    const transcriptMemory = recapTarget ? await window.api.assistantMemory(recapTarget.id) : ''
     const res = await window.api.llmChat([
       {
         role: 'system',
@@ -370,6 +373,9 @@ export function SessionPanel({
       {
         role: 'user',
         content:
+          (transcriptMemory
+            ? `PAMĚŤ TRANSKRIPTU — kondenzované shrnutí toho, co se u stolu skutečně řeklo (z kontinuálního asistenta; obsahuje improvizace, sliby NPC a jména, které live log nezachycuje). Použij jako primární zdroj pro obsah recapu, live log doplňuje přesná herní data:\n${transcriptMemory}\n\n`
+            : '') +
           `LIVE LOG (chronologicky, čas od začátku session; JSON na konci řádků je strukturovaná data):\n${liveLog}\n\n` +
           `Doplňující poznámky / věci mimo log:\n${dbHappened || '—'}\n\n` +
           `Loot poznámky / rozdělení:\n${dbLoot || '—'}\n\n` +

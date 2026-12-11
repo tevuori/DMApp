@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AssistantHint, AssistantHintKind, AssistantStatus, TranscriptSegment } from '../../../shared/types'
+import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, TranscriptSegment } from '../../../shared/types'
 
 interface Props {
   campaignId: string | null
@@ -21,7 +21,8 @@ const HINT_LABEL: Record<string, string> = {
   enemies: '👹 Enemáci',
   npc: '🧑 NPC quicksheet',
   recap: '❓ Rekapitulace',
-  advice: '💡 Rada'
+  advice: '💡 Rada',
+  auto: '🤖 Auto'
 }
 
 type LiveSegment = Pick<TranscriptSegment, 'id' | 'source' | 't0' | 't1' | 'text' | 'wall'>
@@ -51,6 +52,7 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const [hints, setHints] = useState<AssistantHint[]>([])
   const [hintBusy, setHintBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [continuous, setContinuous] = useState<ContinuousState | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
 
   // initial status + history
@@ -80,11 +82,14 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     // single source of truth for the busy indicator — covers hotkey-triggered
     // generations as well as panel button clicks
     const offBusy = window.api.onAssistantHintBusy(setHintBusy)
+    const offCont = window.api.onAssistantContinuous(setContinuous)
+    window.api.assistantContinuous().then(setContinuous).catch(() => null)
     return () => {
       offSeg()
       offStatus()
       offHint()
       offBusy()
+      offCont()
     }
   }, [])
 
@@ -139,6 +144,15 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       await new Promise((r) => setTimeout(r, 800))
       await window.api.assistantStart(campaignId)
     }
+  }
+
+  const toggleContinuous = async (): Promise<void> => {
+    const s = await window.api.getSettings()
+    await window.api.saveSettings({
+      ...s,
+      assistant: { ...s.assistant, continuousEnabled: !s.assistant.continuousEnabled }
+    })
+    // main reconciles the loop on settings save and pushes the new state
   }
 
   const requestHint = async (kind: AssistantHintKind): Promise<void> => {
@@ -245,6 +259,27 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
         </div>
       )}
       {notice && <p className="assistant-notice">{notice}</p>}
+      {continuous && campaignId && (
+        <div className="assistant-continuous">
+          <button
+            type="button"
+            className={`assistant-cont-toggle ${continuous.enabled ? 'on' : ''}`}
+            title="Kontinuální režim — asistent sám scanuje transcript a plodí hinty + paměť. Vyžaduje běžící session."
+            onClick={() => toggleContinuous()}
+          >
+            🤖 kontinuální: {continuous.enabled ? 'zap' : 'vyp'}
+          </button>
+          {continuous.enabled && (
+            <span className="assistant-cont-stats muted" title={continuous.memorySummary ? `Paměť session:\n${continuous.memorySummary}` : 'Paměť session zatím prázdná'}>
+              {continuous.running
+                ? `▶ ${continuous.ticks} scanů`
+                : `⏸ ${continuous.reason}`}
+              {' · '}{(continuous.budgetUsed / 1000).toFixed(1)}k/{Math.round(continuous.budgetCap / 1000)}k tok
+              {continuous.memoryChars > 0 && ` · 🧠 ${(continuous.memoryChars / 1000).toFixed(1)}k`}
+            </span>
+          )}
+        </div>
+      )}
       {visibleHints.length > 0 && (
         <div className="assistant-hints">
           {visibleHints.map((h) => (

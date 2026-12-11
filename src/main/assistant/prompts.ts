@@ -50,6 +50,14 @@ export const HINT_KIND_DEFS: Record<
     icon: '💡',
     instruction:
       'Rychlá rada u stolu: 1) jednou větou co se právě děje, 2) 2–3 konkrétní akce, které můžu jako DM udělat hned teď (přečíst popis, nechat reagovat NPC, připomenout pravidlo, zvednout tempo, hodit na něco hráče). Buď velmi stručný, česky, okamžitě použitelné.'
+  },
+  // never manually requested — defensive fallback in case an autonomous hint is
+  // re-generated through the manual path; autonomous hints use tick prompts instead
+  auto: {
+    label: 'Auto pozorování',
+    icon: '🤖',
+    instruction:
+      'Stručné autonomní pozorování k aktuální situaci: jedna věc, kterou by DM neměl přehlédnout. Česky, max ~80 slov.'
   }
 }
 
@@ -169,3 +177,162 @@ export function buildHintMessages(input: HintContextInput): { system: string; us
   return { system: sysParts.join('\n\n'), user: userParts.join('\n') }
 }
 
+
+// ---- continuous loop (phase 3): strict-JSON tick scan + rolling memory ----
+
+export interface TickHint {
+  kind: AssistantHintKind
+  content: string
+}
+
+export interface TickParseResult {
+  hints: TickHint[]
+  canonFacts: string[]
+  npcs: { name: string; role: string }[]
+}
+
+const VALID_KINDS: AssistantHintKind[] = ['readaloud', 'enemies', 'npc', 'recap', 'advice', 'auto']
+
+/** leniently extract and validate the strict-JSON tick response. Pure.
+ * The model is instructed to answer with a bare JSON object; we still tolerate
+ * surrounding prose/markdown fences because small models sometimes add them. */
+export function parseTickResponse(text: string): TickParseResult | null {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1))
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+  const obj = parsed as Record<string, unknown>
+  // caps apply to VALID items — invalid entries must not consume slots
+  const hints: TickHint[] = []
+  if (Array.isArray(obj.hints)) {
+    for (const h of obj.hints) {
+      if (hints.length >= 2) break
+      if (!h || typeof h !== 'object') continue
+      const rec = h as Record<string, unknown>
+      const content = typeof rec.content === 'string' ? rec.content.trim() : ''
+      if (!content) continue
+      const kind = VALID_KINDS.includes(rec.kind as AssistantHintKind)
+        ? (rec.kind as AssistantHintKind)
+        : 'auto'
+      hints.push({ kind, content: content.slice(0, 1200) })
+    }
+  }
+  const canonFacts: string[] = []
+  if (Array.isArray(obj.canonFacts)) {
+    for (const f of obj.canonFacts) {
+      if (canonFacts.length >= 2) break
+      if (typeof f === 'string' && f.trim().length > 8) canonFacts.push(f.trim().slice(0, 300))
+    }
+  }
+  const npcs: { name: string; role: string }[] = []
+  if (Array.isArray(obj.npcs)) {
+    for (const n of obj.npcs) {
+      if (npcs.length >= 2) break
+      if (!n || typeof n !== 'object') continue
+      const rec = n as Record<string, unknown>
+      const name = typeof rec.name === 'string' ? rec.name.trim() : ''
+      // real proper nouns are capitalized multi-letter words — a cheap guard against
+      // the model echoing generic nouns or ASR garbage
+      if (!/^\p{Lu}\p{Ll}{2,}(\s\p{Lu}\p{Ll}+)?$/u.test(name)) continue
+      npcs.push({ name, role: typeof rec.role === 'string' ? rec.role.slice(0, 120) : '' })
+    }
+  }
+  return { hints, canonFacts, npcs }
+}
+
+export interface TickContextInput {
+  memory: string
+  newTranscript: TranscriptSegment[]
+  trigger: string
+  canonFacts: string[]
+  pcs: PlayerCharacter[]
+  combat: CombatState | null
+  hooks: Hook[]
+}
+
+/** assemble the continuous-scan tick messages. Pure. */
+export function buildTickMessages(input: TickContextInput): { system: string; user: string } {
+  const sysParts: string[] = [
+    'Jsi tichý pozorovatel české D&D 5e session — kontinuální asistent DM-e. Analyzuješ průběžný transcript hry a pomáháš JEN když je to opravdu užitečné.',
+    `VÝSTUP: striktně JSON objekt, žádný markdown ani text kolem:
+{"hints": [{"kind": "...", "content": "..."}], "canonFacts": ["..."], "npcs": [{"name": "...", "role": "..."}]}
+
+PRAVIDLA:
+- "hints": max 2, VĚTŠINOU PRÁZDNÉ. Vypiš jen když DM zjevně potřebuje pomoc: nejasná pravidlová situace, hráči čekají na reakci něčeho, co DM nemá připravené, zapomenutý detail z PAMĚTI, otevřené vlákno hrozí zapadnout. V běžné hře vrať "hints": []. kind ∈ readaloud|enemies|npc|recap|advice|auto. content česky, stručně, max ~80 slov, použitelné u stolu.
+- "canonFacts": max 2, jen trvalé světové fakty nově zjevené u stolu (ne HP, ne dočasné stavy, ne počty). Atomické věty „podmět — vztah — doplněk". Obvykle prázdné.
+- "npcs": max 2, jen skutečná vlastní jména postav poprvé zjevená ve hře (ne rasy, ne typy monster). Pozor na chyby přepisu — zapiš jméno v nejpravděpodobnější podobě. Obvykle prázdné.
+- Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.`
+  ]
+  if (input.canonFacts.length) {
+    sysParts.push(`KANON — potvrzené fakty (nerozporovat, nehlásit znovu jako nové):\n${input.canonFacts.join('\n')}`)
+  }
+  const party = formatParty(input.pcs)
+  if (party) sysParts.push(`DRUŽINA (ground truth):\n${party}`)
+  const combat = formatCombat(input.combat)
+  if (combat) sysParts.push(`AKTIVNÍ SOUBOJ (ground truth):\n${combat}`)
+  const hooks = formatHooks(input.hooks)
+  if (hooks) sysParts.push(`OTEVŘENÉ HOOKY:\n${hooks}`)
+  if (input.memory) {
+    sysParts.push(`PAMĚŤ SESSION — shrnutí dřívější hry:\n${input.memory}`)
+  }
+
+  const transcriptText = formatTranscript(input.newTranscript)
+  const userParts: string[] = []
+  if (transcriptText) {
+    userParts.push(
+      `TRANSKRIPT — nový úsek od posledního scanu (mic/DM = dungeon master, sys/hráči = hráči; automatický přepis s občasnými chybami):\n${transcriptText}`
+    )
+  } else {
+    userParts.push('TRANSKRIPT: žádný nový úsek — scan běží kvůli herní události, ne kvůli řeči.')
+  }
+  userParts.push(`TRIGGER scanu: ${input.trigger}`)
+  return { system: sysParts.join('\n\n'), user: userParts.join('\n') }
+}
+
+/** assemble the rolling-memory condensation messages. Pure. */
+export function buildMemoryMessages(input: {
+  previousSummary: string
+  newTranscript: TranscriptSegment[]
+}): { system: string; user: string } {
+  return {
+    system:
+      'Kondenzuješ průběh české D&D session do rolling summary pro asistenta DM-e. ' +
+      'Piš česky, věcně, max ~250 slov, odrážky. Zachyť: kde družina je a co dělá, ' +
+      'co se stalo, otevřené vlákna/sliby/otázky, důležitá jména NPC a fakta. ' +
+      'Zachovej vše podstatné z dosavadního shrnutí — staré detaily slučuj a zhušťuj. ' +
+      'Výstup je jen samotné shrnutí, žádná omáčka.',
+    user:
+      `DOSAVADNÍ SHRNUTÍ:\n${input.previousSummary || '(zatím žádné — session začíná)'}\n\n` +
+      `NOVÝ TRANSKRIPT od poslední aktualizace (mic/DM = dungeon master, sys/hráči = hráči; automatický přepis s chybami):\n${formatTranscript(input.newTranscript)}`
+  }
+}
+
+export interface EventTrigger {
+  fired: boolean
+  reasons: string[]
+}
+
+/** detect event triggers by diffing cheap state since the last tick. Pure:
+ * all inputs passed in, no IO — unit-testable. */
+export function detectEventTriggers(input: {
+  newSegments: TranscriptSegment[]
+  combatActive: boolean
+  lastCombatActive: boolean
+  checklistJson: string
+  lastChecklistJson: string
+}): EventTrigger {
+  const reasons: string[] = []
+  if (input.newSegments.some((s) => s.text.includes('?'))) {
+    reasons.push('otázka v transcriptu')
+  }
+  if (input.combatActive && !input.lastCombatActive) reasons.push('combat začal')
+  if (!input.combatActive && input.lastCombatActive) reasons.push('combat skončil')
+  if (input.checklistJson !== input.lastChecklistJson) reasons.push('změna checklistu scén')
+  return { fired: reasons.length > 0, reasons }
+}

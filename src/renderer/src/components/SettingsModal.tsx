@@ -20,6 +20,9 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [modelDir, setModelDir] = useState('')
   const [vadModel, setVadModel] = useState('')
   const [autoStart, setAutoStart] = useState(true)
+  const [tickIntervalSec, setTickIntervalSec] = useState(75)
+  const [tickBudgetTokens, setTickBudgetTokens] = useState(500000)
+  const [tickModel, setTickModel] = useState('')
   const [status, setStatus] = useState('')
 
   useEffect(() => {
@@ -37,6 +40,9 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setModelDir(s.assistant?.modelDir ?? '')
       setVadModel(s.assistant?.vadModel ?? '')
       setAutoStart(s.assistant?.autoStartWithSession ?? true)
+      setTickIntervalSec(s.assistant?.tickIntervalSec ?? 75)
+      setTickBudgetTokens(s.assistant?.tickBudgetTokens ?? 500000)
+      setTickModel(s.assistant?.tickModel ?? '')
     })
   }, [])
 
@@ -48,7 +54,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       aiSafety: { autoApprove, dryRun, snapshotKeep },
       generation: cur.generation,
       dungeonRevealer: cur.dungeonRevealer,
-      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart },
+      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
     setStatus('Uloženo.')
@@ -132,6 +138,30 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
           <label className="check-field">
             <input type="checkbox" checked={autoStart} onChange={(e) => setAutoStart(e.target.checked)} />
             spustit poslouchání automaticky při startu session timeru
+          </label>
+          <label className="field">
+            <span>Interval scanu kontinuálního režimu (s)</span>
+            <input
+              type="number"
+              min={30}
+              max={600}
+              value={tickIntervalSec}
+              onChange={(e) => setTickIntervalSec(Math.max(30, Number(e.target.value) || 75))}
+            />
+          </label>
+          <label className="field">
+            <span>Token budget na session (ticky + paměť)</span>
+            <input
+              type="number"
+              min={10000}
+              step={10000}
+              value={tickBudgetTokens}
+              onChange={(e) => setTickBudgetTokens(Math.max(10000, Number(e.target.value) || 500000))}
+            />
+          </label>
+          <label className="field">
+            <span>Model pro kontinuální scany (prázdné = hlavní model; sem patří levný/lokální)</span>
+            <input value={tickModel} onChange={(e) => setTickModel(e.target.value)} placeholder="např. gpt-5-nano nebo lokální gemma" />
           </label>
         </fieldset>
         <fieldset>

@@ -240,6 +240,25 @@ export function getDb(): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS assistant_hint_campaign_idx
       ON assistant_hint(campaign, id);
+    CREATE TABLE IF NOT EXISTS assistant_usage (
+      id INTEGER PRIMARY KEY,
+      session_id INTEGER,
+      campaign TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('tick','memory','manual')),
+      model TEXT DEFAULT '',
+      prompt_tokens INTEGER DEFAULT 0,
+      completion_tokens INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS assistant_usage_session_idx
+      ON assistant_usage(session_id, id);
+    CREATE TABLE IF NOT EXISTS session_memory (
+      session_id INTEGER PRIMARY KEY REFERENCES session_run(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      last_segment_id INTEGER DEFAULT 0,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS pc (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -688,6 +707,86 @@ export function getAssistantHint(id: number): AssistantHint | null {
   return (
     (getDb().prepare('SELECT * FROM assistant_hint WHERE id = ?').get(id) as AssistantHint) ?? null
   )
+}
+
+// ---- assistant token usage + rolling session memory (phase 3 continuous loop) ----
+
+export function insertAssistantUsage(row: {
+  session_id: number | null
+  campaign: string
+  kind: 'tick' | 'memory' | 'manual'
+  model?: string
+  prompt_tokens?: number
+  completion_tokens?: number
+}): void {
+  getDb()
+    .prepare(
+      'INSERT INTO assistant_usage (session_id, campaign, kind, model, prompt_tokens, completion_tokens) VALUES (?,?,?,?,?,?)'
+    )
+    .run(
+      row.session_id,
+      row.campaign,
+      row.kind,
+      row.model ?? '',
+      row.prompt_tokens ?? 0,
+      row.completion_tokens ?? 0
+    )
+}
+
+/** total tokens spent on autonomous activity (ticks + memory updates) in one session —
+ * manual quick actions are intentionally excluded from the budget */
+export function sumAssistantUsage(sessionId: number): { prompt: number; completion: number } {
+  const row = getDb()
+    .prepare(
+      "SELECT COALESCE(SUM(prompt_tokens),0) AS p, COALESCE(SUM(completion_tokens),0) AS c FROM assistant_usage WHERE session_id = ? AND kind IN ('tick','memory')"
+    )
+    .get(sessionId) as { p: number; c: number }
+  return { prompt: row.p, completion: row.c }
+}
+
+export function getSessionMemory(sessionId: number): {
+  session_id: number
+  campaign: string
+  summary: string
+  last_segment_id: number
+  updated_at: string
+} | null {
+  return (
+    (getDb().prepare('SELECT * FROM session_memory WHERE session_id = ?').get(sessionId) as {
+      session_id: number
+      campaign: string
+      summary: string
+      last_segment_id: number
+      updated_at: string
+    }) ?? null
+  )
+}
+
+export function upsertSessionMemory(row: {
+  session_id: number
+  campaign: string
+  summary: string
+  last_segment_id: number
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO session_memory (session_id, campaign, summary, last_segment_id, updated_at)
+       VALUES (@session_id, @campaign, @summary, @last_segment_id, datetime('now'))
+       ON CONFLICT(session_id) DO UPDATE SET
+         summary = excluded.summary,
+         last_segment_id = excluded.last_segment_id,
+         updated_at = datetime('now')`
+    )
+    .run(row)
+}
+
+/** transcript segments of one session above a watermark — the memory updater's input */
+export function listTranscriptSince(sessionId: number, sinceId: number, limit = 500): TranscriptSegment[] {
+  return getDb()
+    .prepare(
+      'SELECT * FROM transcript_segment WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?'
+    )
+    .all(sessionId, sinceId, limit) as TranscriptSegment[]
 }
 
 function insertActiveSessionEvent(

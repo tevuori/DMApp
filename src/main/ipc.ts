@@ -80,10 +80,13 @@ import {
   listAssistantHints
 ,
   setAssistantHintStatus
+,
+  getSessionMemory
 } from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant } from './assistant/sidecar'
 import { generateHint } from './assistant/brain'
+import { continuousState, initContinuousLoop, reconcileContinuousLoop } from './assistant/loop'
 import { scanAssets } from './assets'
 import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
 import { requestAiApproval, resolveAiApproval } from './aiApproval'
@@ -159,10 +162,16 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         micDevice: next.assistant?.micDevice ?? cur.assistant.micDevice,
         sysDevice: next.assistant?.sysDevice ?? cur.assistant.sysDevice,
         autoStartWithSession:
-          next.assistant?.autoStartWithSession ?? cur.assistant.autoStartWithSession
+          next.assistant?.autoStartWithSession ?? cur.assistant.autoStartWithSession,
+        continuousEnabled: next.assistant?.continuousEnabled ?? cur.assistant.continuousEnabled,
+        tickIntervalSec: next.assistant?.tickIntervalSec ?? cur.assistant.tickIntervalSec,
+        tickBudgetTokens: next.assistant?.tickBudgetTokens ?? cur.assistant.tickBudgetTokens,
+        tickModel: next.assistant?.tickModel ?? cur.assistant.tickModel,
+        memoryTickInterval: next.assistant?.memoryTickInterval ?? cur.assistant.memoryTickInterval
       }
     }
     saveSettings(merged)
+    reconcileContinuousLoop()
     return true
   })
 
@@ -572,6 +581,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
             /* autostart is best-effort */
           }
         }
+        reconcileContinuousLoop()
         return { ok: true, id }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -581,6 +591,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('session:active', () => getActiveSession())
   ipcMain.handle('session:end', (_e, id: number) => {
     endSession(id)
+    reconcileContinuousLoop()
     return true
   })
   ipcMain.handle('session:listRecent', (_e, campaign: string, fileRel?: string, limit?: number) =>
@@ -696,5 +707,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('assistant:hintStatus', (_e, id: number, status: AssistantHintStatus) => {
     setAssistantHintStatus(id, status)
     return true
+  })
+
+  // --- continuous loop (phase 3) ---
+  initContinuousLoop(getWindow)
+  reconcileContinuousLoop() // a session may already be active when the app starts
+  ipcMain.handle('assistant:continuous', () => continuousState())
+  ipcMain.handle('assistant:memory', (_e, sessionId?: number) => {
+    const id = sessionId ?? getActiveSession()?.id
+    return id ? (getSessionMemory(id)?.summary ?? '') : ''
   })
 }

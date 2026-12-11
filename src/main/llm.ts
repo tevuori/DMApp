@@ -4,6 +4,11 @@ import { getDb } from './db'
 import { execTool, TOOLS, type AgentCtx } from './llmTools'
 import type { AiApprovalFn } from './aiSafety'
 
+export interface TokenUsage {
+  prompt: number
+  completion: number
+}
+
 export interface LlmResult {
   ok: boolean
   content: string
@@ -13,6 +18,8 @@ export interface LlmResult {
   actions?: string[]
   /** diffs computed by dry-run document writes, for direct chat display */
   previews?: AiWritePreview[]
+  /** summed token usage across all roundtrips of this call (when the API reports it) */
+  usage?: TokenUsage
 }
 
 interface RawResponse {
@@ -20,6 +27,13 @@ interface RawResponse {
   model: string
   message?: ChatMessage & { tool_calls?: ToolCall[] }
   error?: string
+  usage?: TokenUsage
+}
+
+function parseUsage(data: unknown): TokenUsage | undefined {
+  const u = (data as { usage?: { prompt_tokens?: number; completion_tokens?: number } })?.usage
+  if (!u || typeof u.prompt_tokens !== 'number') return undefined
+  return { prompt: u.prompt_tokens, completion: u.completion_tokens ?? 0 }
 }
 
 function logLlm(kind: string, model: string, prompt: string, response: string): void {
@@ -62,7 +76,7 @@ async function rawChat(messages: ChatMessage[], model: string, withTools: boolea
     const data = (await res.json()) as {
       choices?: { message?: ChatMessage & { tool_calls?: ToolCall[] } }[]
     }
-    return { ok: true, model, message: data.choices?.[0]?.message }
+    return { ok: true, model, message: data.choices?.[0]?.message, usage: parseUsage(data) }
   } catch (err) {
     return { ok: false, model, error: String(err) }
   }
@@ -144,7 +158,7 @@ export async function llmChat(messages: ChatMessage[], model?: string): Promise<
   const content = res.message?.content ?? ''
   if (res.ok) logLlm('chat', useModel, JSON.stringify(messages), content)
   return res.ok
-    ? { ok: true, content, model: useModel }
+    ? { ok: true, content, model: useModel, usage: res.usage }
     : { ok: false, content: '', model: useModel, error: res.error }
 }
 
@@ -168,8 +182,16 @@ export async function llmAgentChat(
   const msgs: ChatMessage[] = [...messages]
   const runCtx: AgentCtx = { ...ctx, approveWrite, writePreviews }
 
+  const totalUsage: TokenUsage = { prompt: 0, completion: 0 }
+  const addUsage = (u?: TokenUsage): void => {
+    if (!u) return
+    totalUsage.prompt += u.prompt
+    totalUsage.completion += u.completion
+  }
+
   for (let i = 0; i < MAX_LOOPS; i++) {
     let res = onToken ? await rawChatStream(msgs, useModel, true, onToken) : await rawChat(msgs, useModel, true)
+    addUsage(res.usage)
     if (!res.ok && onToken) {
       // Some OpenAI-compatible providers do not implement SSE streaming; keep
       // full tool support rather than degrading the agent to plain chat.
@@ -182,7 +204,7 @@ export async function llmAgentChat(
         if (plain.ok) {
           const content = plain.message?.content ?? ''
           logLlm('chat', useModel, JSON.stringify(messages), content)
-          return { ok: true, content, model: useModel }
+          return { ok: true, content, model: useModel, usage: totalUsage }
         }
       }
       return {
@@ -202,7 +224,7 @@ export async function llmAgentChat(
     if (calls.length === 0) {
       const content = msg.content ?? ''
       logLlm('agent', useModel, JSON.stringify(msgs), content)
-      return { ok: true, content, model: useModel, actions, previews: writePreviews }
+      return { ok: true, content, model: useModel, actions, previews: writePreviews, usage: totalUsage }
     }
     for (const call of calls) {
       let result: string

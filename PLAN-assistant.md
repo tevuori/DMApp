@@ -240,7 +240,33 @@ Ověřené výsledky (integrační testy eval4/eval5):
 3. Hotkey Ctrl+Shift+A = „porad mi teď" odkudkoliv.
 4. Hint karty: 📋 kopírovat / ⤵ do dokumentu / ✕ zahodit.
 
-### Fáze 3 — Kontinuální smyčka + paměť
+### Fáze 3 — Kontinuální smyčka + paměť — **HOTOVO ✅ (2026-12-11)**
+
+Implementováno a ověřeno end-to-end s reálným LLM:
+- `src/main/assistant/loop.ts` — trigger engine: interval scan jen při novém
+  transcriptu + event triggery (otázka '?', combat start/end, změna checklistu —
+  vše detekováno diffem cheap stavu, bez LLM). Strict-JSON scan přes plain llmChat
+  (bez tools — levné, deterministické), neparsovatelné výstupy se zahazují
+- **token budget ověřen živě**: cap 1500 → 2 scany (1881 tok) → tvrdý stop
+  „vyčerpán token budget". Default zvýšen na 500k podle měření (~1600 tok/scan
+  → 4h session při 75s kadenci ≈ 330k). UI počítadlo v panelu
+- **rolling memory ověřena**: kondenzace každých N ticků (memoryTickInterval,
+  hidden knob default 10) — strukturované shrnutí lokace/akce/NPC/vláken,
+  watermark segmentů, zvládla i označení ASR poškození jména
+- **dlouhodobá paměť ověřena v DB**: canon návrh v atomickém formátu
+  „podmět — vztah — doplněk" se status=proposed + entity návrh „návrh asistenta",
+  dedupe přes foldText proti existujícím faktům/jménům/aliasům — review flow
+  zůstává na uživateli, asistent nic nepotvrzuje sám
+- **kvalita auto-hintů nad očekávání**: k otázce „co je za dveřmi?" vygeneroval
+  readaloud návrh s korektními 5e skilly (Vnímání/Vyšetřování); nezávisle detekoval
+  ASR zmatení jména a vyzval DM k ověření s hráči
+- recap enrichment: debrief prompt používá session memory jako primární zdroj
+- usage audit: tick/memory/manual druhy v assistant_usage (manual mimo budget)
+
+**Vědomě odloženo — DM pauza trigger**: detekce „DM mlčí" z absence transcriptu je
+šumová (hráči debatují, házejí, DM poslouchá — všechno jsou legitimní ticha).
+Otázka-trigger pokrývá hlavní akční případ „stůl čeká". Pokud v praxi chybí,
+implementovat konzervativně (4+ min ticha + aktivní hra) jako opt-in.
 
 1. **Trigger engine** (kombinace, ne nonstop volání):
    - interval scan 60–90 s (jen když přibyl transcript) — tick profil, striktní

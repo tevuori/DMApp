@@ -15,6 +15,7 @@ import {
   getActiveSession,
   getAssistantHint,
   insertAssistantHint,
+  insertAssistantUsage,
   listCanon,
   listHooks,
   listPcs,
@@ -98,6 +99,18 @@ export async function generateHint(
     )
     if (!res.ok) return { ok: false, error: res.error ?? 'LLM generování selhalo' }
     const activeSession = getActiveSession()
+    if (activeSession?.campaign === campaignId && res.usage) {
+      // audit trail for manual actions — deliberately NOT budget-counted
+      // (the budget caps autonomous activity only), but visible in the DB
+      insertAssistantUsage({
+        session_id: activeSession.id,
+        campaign: campaignId,
+        kind: 'manual',
+        model: res.model,
+        prompt_tokens: res.usage.prompt,
+        completion_tokens: res.usage.completion
+      })
+    }
     const id = insertAssistantHint({
       session_id: activeSession?.campaign === campaignId ? activeSession.id : null,
       campaign: campaignId,
