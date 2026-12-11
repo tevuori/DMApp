@@ -1,6 +1,6 @@
 {
   "name": "dmapp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "DM cockpit — plánování a hraní D&D session (Electron desktop app)",
   "main": "./out/main/index.js",
   "desktopName": "dmapp",
