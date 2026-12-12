@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DocMeta } from '../../../shared/types'
 import { DicePanel, type RollEntry } from './DicePanel'
 import { MonsterPanel } from './MonsterPanel'
@@ -70,7 +70,30 @@ interface Props {
 
 export function RightPanel(props: Props): React.JSX.Element {
   const tab = props.activeTab
+  const [assistantUnread, setAssistantUnread] = useState(0)
+  const activeTabRef = useRef(tab)
   const [panelWidth, setPanelWidth] = useState(() => Number(localStorage.getItem('dmapp.rightPanelWidth')) || 348)
+
+  useEffect(() => {
+    activeTabRef.current = tab
+    if (tab === 'assistant') setAssistantUnread(0)
+  }, [tab])
+
+  useEffect(() => {
+    setAssistantUnread(0)
+  }, [props.campaignId])
+
+  // Hint-created is emitted in main at the insertion point for both manual and
+  // autonomous hints. The badge is intentionally lightweight — opening AI ucho
+  // is the read acknowledgement, no extra DB schema or modal workflow.
+  useEffect(() => {
+    return window.api.onAssistantHintCreated((hint) => {
+      if (props.campaignId && hint.campaign !== props.campaignId) return
+      if (activeTabRef.current !== 'assistant') {
+        setAssistantUnread((count) => count + 1)
+      }
+    })
+  }, [props.campaignId])
   const beginResize = (event: React.MouseEvent): void => {
     event.preventDefault()
     const move = (e: MouseEvent): void => {
@@ -112,7 +135,12 @@ export function RightPanel(props: Props): React.JSX.Element {
               onClick={() => props.onTabChange(lastTabs[group.id] ?? group.tabs[0])}
               title={group.tabs.map((t) => TAB_DEFS[t].label).join(' · ')}
             >
-              {group.label}
+              <span>{group.label}</span>
+              {group.id === 'table' && activeGroup.id !== 'table' && assistantUnread > 0 && (
+                <span className="tab-unread-badge" aria-label={`${assistantUnread} nových AI hintů`}>
+                  {assistantUnread}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -132,6 +160,11 @@ export function RightPanel(props: Props): React.JSX.Element {
                 title={def.description}
               >
                 <span>{def.label}</span>
+                {t === 'assistant' && assistantUnread > 0 && (
+                  <span className="tab-unread-badge" aria-label={`${assistantUnread} nových AI hintů`}>
+                    {assistantUnread}
+                  </span>
+                )}
               </button>
             )
           })}

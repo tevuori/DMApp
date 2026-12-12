@@ -706,9 +706,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     async (_e, campaignId: string, fileRel: string | null, kind: AssistantHintKind, promptHint?: string) => {
       if (!campaignId) return { ok: false, error: 'chybí kampaň' }
       const res = await generateHint(campaignId, fileRel, kind, promptHint, getWindow)
-      // push the fresh hint so every open panel updates even when the hotkey
-      // triggered generation from outside the assistant tab
-      if (res.ok && res.hint) getWindow()?.webContents.send('assistant:hintNew', res.hint)
+      // generateHint emits assistant:hintNew + assistant:hint-created at the
+      // insertion point; forwarding them here as well would double-count badges.
       return { ok: res.ok, error: res.error, busy: res.busy }
     }
   )

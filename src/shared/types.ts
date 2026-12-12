@@ -599,7 +599,7 @@ export type TranscriptSource = 'mic' | 'sys'
 /** one decoded speech segment from the STT sidecar */
 /** quick-action kinds the AI assistant can generate on demand (phase 2);
  * 'auto' marks hints produced autonomously by the continuous loop (phase 3) */
-export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice' | 'auto'
+export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice' | 'custom' | 'auto'
 
 export type AssistantHintStatus = 'new' | 'accepted' | 'dismissed'
 
@@ -645,6 +645,18 @@ export interface AssistantHint {
   actions: string
   status: AssistantHintStatus
   created_at: string
+}
+
+/** minimal push payload emitted whenever a hint is inserted. The full hint still
+ * travels in assistant:hintNew for panel state; this compact event powers badges
+ * and toasts outside the assistant tab without shipping the whole markdown body. */
+export interface AssistantHintCreatedEvent {
+  id: number
+  session_id: number | null
+  campaign: string
+  kind: AssistantHintKind
+  created_at: string
+  preview: string
 }
 
 export interface TranscriptSegment {
