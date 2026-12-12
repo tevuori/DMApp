@@ -76,7 +76,24 @@ test('assistant hints persist with status workflow and campaign ordering', async
     assert.equal(since.length, 1)
     assert.equal(since[0].text, 'druhý')
 
+    // ---- live-assistant: persisted scan watermark (restart-safe resume) ----
+    assert.equal(db.getAssistantScanState(sessionId), null)
+    db.upsertAssistantScanState({ session_id: sessionId, campaign: 'c1', last_segment_id: allSegs[0].id })
+    const scan1 = db.getAssistantScanState(sessionId)
+    assert.equal(scan1?.last_segment_id, allSegs[0].id)
+    assert.equal(scan1?.campaign, 'c1')
+    assert.ok(scan1?.updated_at)
+    // upsert advances, never duplicates the row
+    db.upsertAssistantScanState({ session_id: sessionId, campaign: 'c1', last_segment_id: allSegs[1].id })
+    const scan2 = db.getAssistantScanState(sessionId)
+    assert.equal(scan2?.last_segment_id, allSegs[1].id)
     db.endSession(sessionId)
+    // the watermark survives session end (restart/resume insurance)…
+    assert.equal(db.getAssistantScanState(sessionId)?.last_segment_id, allSegs[1].id)
+    // …while a different session has an independent one
+    const otherSession = db.startSession('c1', 'c1/other.md', 'test')
+    assert.equal(db.getAssistantScanState(otherSession), null)
+    db.endSession(otherSession)
   } finally {
     rmSync(userData, { recursive: true, force: true })
     delete process.env.DMAPP_TEST_USERDATA

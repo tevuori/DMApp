@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { AiApprovalRequest, Campaign, CampaignFile, DiceMacro, DocMeta, EntityWithAliases, LoreHit } from '../../shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { AiApprovalRequest, AssistantHintCreatedEvent, Campaign, CampaignFile, DiceMacro, DocMeta, EntityWithAliases, LoreHit } from '../../shared/types'
 import { parseDocMeta, slugify } from './lib/markdown'
 import { dfileUrl } from './lib/dfile'
 import { rollDice } from './lib/dice'
@@ -15,6 +15,16 @@ import { ShortcutsHelp } from './components/ShortcutsHelp'
 import type { RollEntry } from './components/DicePanel'
 
 let rollId = 0
+
+const HINT_KIND_TOAST_LABEL: Record<string, string> = {
+  readaloud: '📖 AI hint: read-aloud',
+  enemies: '👹 AI hint: enemáci',
+  npc: '🧑 AI hint: NPC',
+  recap: '❓ AI hint: rekapitulace',
+  advice: '💡 AI hint: rada',
+  custom: '💬 AI hint: vlastní',
+  auto: '🤖 AI hint'
+}
 
 interface IndexedDocEntity {
   kind: 'scene' | 'npc' | 'monster'
@@ -142,6 +152,35 @@ export default function App(): React.JSX.Element {
     },
     [aiApprovals]
   )
+
+  // AI hint toast — unobtrusive notification outside the AI ucho tab. Emitted
+  // in main at the hint insertion point, so it covers hotkey-triggered, manual
+  // and autonomous (continuous mode) hints uniformly.
+  const [hintToast, setHintToast] = useState<AssistantHintCreatedEvent | null>(null)
+  const rightTabRef = useRef(rightTab)
+  useEffect(() => {
+    rightTabRef.current = rightTab
+    if (rightTab === 'assistant') setHintToast(null)
+  }, [rightTab])
+
+  useEffect(() => {
+    return window.api.onAssistantHintCreated((hint) => {
+      // the assistant listens to one campaign at a time; when the DM has another
+      // campaign open, its hints are not actionable in the visible panel
+      if (campaignId && hint.campaign !== campaignId) return
+      if (rightTabRef.current !== 'assistant') setHintToast(hint)
+    })
+  }, [campaignId])
+
+  useEffect(() => {
+    if (!hintToast) return
+    const t = setTimeout(() => setHintToast(null), 8000)
+    return () => clearTimeout(t)
+  }, [hintToast])
+
+  useEffect(() => {
+    setHintToast(null)
+  }, [campaignId])
 
   // reopen last file once campaigns are known
   const [restored, setRestored] = useState(false)
@@ -784,6 +823,32 @@ export default function App(): React.JSX.Element {
         />
       )}
       {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
+      {hintToast && rightTab !== 'assistant' && (
+        <div className="hint-toast" role="status">
+          <button
+            type="button"
+            className="hint-toast-open"
+            title="Otevřít AI ucho"
+            onClick={() => {
+              setRightTab('assistant')
+              setHintToast(null)
+            }}
+          >
+            <span className="hint-toast-title">
+              {HINT_KIND_TOAST_LABEL[hintToast.kind] ?? '💡 Nový AI hint'}
+            </span>
+            <span className="hint-toast-preview">{hintToast.preview}</span>
+          </button>
+          <button
+            type="button"
+            className="hint-toast-close"
+            aria-label="Zavřít upozornění"
+            onClick={() => setHintToast(null)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   )
 }

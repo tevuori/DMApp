@@ -23,16 +23,15 @@ import type {
   AiApprovalRequest,
   AiWriteOperation,
   AssistantStatus,
-  TranscriptSegment
-,
+  TranscriptSegment,
   AssistantHint,
   AssistantHintKind,
-  AssistantHintStatus
-,
-  ContinuousState
-,
+  AssistantHintStatus,
+  AssistantHintCreatedEvent,
+  ContinuousState,
   TranscriptCorrection,
-  AssistantHealthItem} from '../shared/types'
+  AssistantHealthItem
+} from '../shared/types'
 
 const api = {
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
@@ -272,6 +271,11 @@ const api = {
     const handler = (_e: unknown, hint: AssistantHint): void => cb(hint)
     ipcRenderer.on('assistant:hintNew', handler)
     return () => ipcRenderer.removeListener('assistant:hintNew', handler)
+  },
+  onAssistantHintCreated: (cb: (hint: AssistantHintCreatedEvent) => void) => {
+    const handler = (_e: unknown, hint: AssistantHintCreatedEvent): void => cb(hint)
+    ipcRenderer.on('assistant:hint-created', handler)
+    return () => ipcRenderer.removeListener('assistant:hint-created', handler)
   },
   onAssistantHintBusy: (cb: (busy: boolean) => void) => {
     const handler = (_e: unknown, busy: boolean): void => cb(busy)

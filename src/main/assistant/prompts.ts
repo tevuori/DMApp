@@ -51,6 +51,12 @@ export const HINT_KIND_DEFS: Record<
     instruction:
       'Rychlá rada u stolu: 1) jednou větou co se právě děje, 2) 2–3 konkrétní akce, které můžu jako DM udělat hned teď (přečíst popis, nechat reagovat NPC, připomenout pravidlo, zvednout tempo, hodit na něco hráče). Buď velmi stručný, česky, okamžitě použitelné.'
   },
+  custom: {
+    label: 'Vlastní hint',
+    icon: '💬',
+    instruction:
+      'Odpověz přímo na upřesnění/otázku DM níže. Drž se aktuální situace z transcriptu, otevřeného dokumentu a ground-truth stavu; výstup má být okamžitě použitelný u stolu. Česky, stručně, markdown. Pokud upřesnění vyžaduje nejistý pravidlový výklad, označ ho jako interpretaci a nabídni praktický postup.'
+  },
   // never manually requested — defensive fallback in case an autonomous hint is
   // re-generated through the manual path; autonomous hints use tick prompts instead
   auto: {
@@ -320,26 +326,3 @@ export function buildMemoryMessages(input: {
   }
 }
 
-export interface EventTrigger {
-  fired: boolean
-  reasons: string[]
-}
-
-/** detect event triggers by diffing cheap state since the last tick. Pure:
- * all inputs passed in, no IO — unit-testable. */
-export function detectEventTriggers(input: {
-  newSegments: TranscriptSegment[]
-  combatActive: boolean
-  lastCombatActive: boolean
-  checklistJson: string
-  lastChecklistJson: string
-}): EventTrigger {
-  const reasons: string[] = []
-  if (input.newSegments.some((s) => s.text.includes('?'))) {
-    reasons.push('otázka v transcriptu')
-  }
-  if (input.combatActive && !input.lastCombatActive) reasons.push('combat začal')
-  if (!input.combatActive && input.lastCombatActive) reasons.push('combat skončil')
-  if (input.checklistJson !== input.lastChecklistJson) reasons.push('změna checklistu scén')
-  return { fired: reasons.length > 0, reasons }
-}

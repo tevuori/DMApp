@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
+import {
+  filterTranscriptSegments,
+  hasTranscriptBookmark,
+  highlightTextParts,
+  transcriptBookmarkData,
+  transcriptBookmarkText,
+  transcriptSearchMatchIds,
+  type TranscriptSourceFilter
+} from '../lib/assistantTranscript'
 
 interface Props {
   campaignId: string | null
@@ -22,6 +31,7 @@ const HINT_LABEL: Record<string, string> = {
   npc: '🧑 NPC quicksheet',
   recap: '❓ Rekapitulace',
   advice: '💡 Rada',
+  custom: '💬 Vlastní hint',
   auto: '🤖 Auto'
 }
 
@@ -57,11 +67,21 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const [corrOpen, setCorrOpen] = useState(false)
   const [corrFrom, setCorrFrom] = useState('')
   const [corrTo, setCorrTo] = useState('')
+  const [refinement, setRefinement] = useState('')
+  const [transcriptQuery, setTranscriptQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState<TranscriptSourceFilter>('all')
+  const [matchCursor, setMatchCursor] = useState(-1)
+  const [bookmarkBusyId, setBookmarkBusyId] = useState<number | null>(null)
+  const [bookmarkedIds, setBookmarkedIds] = useState<ReadonlySet<number>>(new Set())
   const feedRef = useRef<HTMLDivElement>(null)
 
   // initial status + history
   useEffect(() => {
     window.api.assistantStatus().then(setStatus)
+    setTranscriptQuery('')
+    setSourceFilter('all')
+    setMatchCursor(-1)
+    setBookmarkedIds(new Set())
     if (!campaignId) return
     setSegments([])
     window.api
@@ -97,12 +117,45 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     }
   }, [])
 
-  // auto-scroll — only when following (user hasn't scrolled up)
+  const filteredSegments = useMemo(
+    () => filterTranscriptSegments(segments, sourceFilter),
+    [segments, sourceFilter]
+  )
+  const searchMatchIds = useMemo(
+    () => transcriptSearchMatchIds(filteredSegments, transcriptQuery),
+    [filteredSegments, transcriptQuery]
+  )
+  const searchMatchSet = useMemo(() => new Set(searchMatchIds), [searchMatchIds])
+
+  useEffect(() => {
+    setMatchCursor(-1)
+  }, [transcriptQuery, sourceFilter])
+
+  const scrollToMatch = (index: number): void => {
+    const id = searchMatchIds[index]
+    if (id === undefined) return
+    setMatchCursor(index)
+    setFollow(false)
+    // Wait one frame so a just-changed source filter can render the target row.
+    requestAnimationFrame(() => {
+      document.getElementById(`assistant-segment-${id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    })
+  }
+
+  const jumpTranscriptMatch = (direction: 1 | -1): void => {
+    if (!searchMatchIds.length) return
+    const next = matchCursor < 0
+      ? (direction === 1 ? 0 : searchMatchIds.length - 1)
+      : (matchCursor + direction + searchMatchIds.length) % searchMatchIds.length
+    scrollToMatch(next)
+  }
+
+  // auto-scroll — only when following (user hasn't scrolled up or jumped to a hit)
   useEffect(() => {
     if (follow && feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight
     }
-  }, [segments, follow])
+  }, [filteredSegments.length, follow])
 
   const onFeedScroll = (): void => {
     const el = feedRef.current
@@ -188,15 +241,29 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
 
   const requestHint = async (kind: AssistantHintKind): Promise<void> => {
     if (!campaignId || hintBusy) return
+    const promptHint = refinement.trim()
     setHintBusy(true)
     setNotice('')
-    const res = await window.api.assistantHint(campaignId, fileRel, kind)
-    if (!res.ok) {
+    const res = await window.api.assistantHint(campaignId, fileRel, kind, promptHint || undefined)
+    if (res.ok) {
+      // Consume the refinement only after a successful submit. If the DM kept
+      // typing during generation, do not delete the newer unfinished text.
+      if (promptHint) {
+        setRefinement((cur) => (cur.trim() === promptHint ? '' : cur))
+      }
+    } else {
       setNotice(`⚠ ${res.error ?? 'generování selhalo'}`)
-      setHintBusy(false)
+      // A refused concurrent request must not extinguish the busy indicator of
+      // the generation actually in flight; its assistant:hintBusy event will.
+      if (!res.busy) setHintBusy(false)
     }
     // success path: the hint arrives via the assistant:hintNew push event,
     // which clears hintBusy — single update path even for hotkey-triggered hints
+  }
+
+  const submitCustomHint = (): void => {
+    if (!refinement.trim() || hintBusy) return
+    void requestHint('custom')
   }
 
   const copyHint = async (hint: AssistantHint): Promise<void> => {
@@ -224,8 +291,44 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     setHints((prev) => prev.filter((h) => h.id !== hint.id))
   }
 
+  const bookmarkSegment = async (segment: LiveSegment): Promise<void> => {
+    if (!campaignId || bookmarkBusyId !== null) return
+    setBookmarkBusyId(segment.id)
+    setNotice('')
+    try {
+      const active = await window.api.getActiveSession()
+      if (!active || active.campaign !== campaignId) {
+        setNotice('⚠ Záložka do logu vyžaduje běžící session této kampaně.')
+        return
+      }
+      const existingEvents = await window.api.listSessionEvents(active.id)
+      if (hasTranscriptBookmark(existingEvents, segment.id)) {
+        setBookmarkedIds((prev) => new Set(prev).add(segment.id))
+        setNotice('Tento úsek už je v live session logu.')
+        return
+      }
+      const res = await window.api.addSessionEvent(
+        active.id,
+        'note',
+        transcriptBookmarkText(segment, fmtWall(segment.wall)),
+        transcriptBookmarkData(segment)
+      )
+      if (res.ok) {
+        setBookmarkedIds((prev) => new Set(prev).add(segment.id))
+        setNotice('🔖 Zapsáno do live session logu.')
+      } else {
+        setNotice(`⚠ ${res.error}`)
+      }
+    } catch (err) {
+      setNotice(`⚠ Záložku se nepodařilo zapsat: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBookmarkBusyId(null)
+    }
+  }
+
   const running = status?.state === 'ready' || status?.state === 'starting'
   const visibleHints = [...hints].reverse() // newest first
+  const activeMatchId = matchCursor >= 0 ? searchMatchIds[matchCursor] : undefined
 
   return (
     <div className="assistant-panel">
@@ -282,6 +385,34 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       )}
       {!campaignId && <p className="muted">Otevři kampaň, aby šlo poslouchání spustit.</p>}
       {campaignId && (
+        <div className="assistant-refine">
+          <textarea
+            rows={2}
+            value={refinement}
+            aria-label="Upřesnění AI hintu"
+            placeholder="Upřesni / co řešit… Enter = vlastní hint, quick akce ho použijí jako kontext"
+            onChange={(e) => setRefinement(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submitCustomHint()
+              } else if (e.key === 'Escape' && refinement) {
+                setRefinement('')
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="assistant-refine-submit"
+            title="Vygenerovat vlastní hint z napsaného upřesnění"
+            disabled={hintBusy || !refinement.trim()}
+            onClick={submitCustomHint}
+          >
+            {hintBusy ? '…' : '💬 Hint'}
+          </button>
+        </div>
+      )}
+      {campaignId && (
         <div className="assistant-actions">
           {QUICK_ACTIONS.map((q) => (
             <button
@@ -310,13 +441,25 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
             🤖 kontinuální: {continuous.enabled ? 'zap' : 'vyp'}
           </button>
           {continuous.enabled && (
-            <span className="assistant-cont-stats muted" title={continuous.memorySummary ? `Paměť session:\n${continuous.memorySummary}` : 'Paměť session zatím prázdná'}>
-              {continuous.running
-                ? `▶ ${continuous.ticks} scanů`
-                : `⏸ ${continuous.reason}`}
-              {' · '}{(continuous.budgetUsed / 1000).toFixed(1)}k/{Math.round(continuous.budgetCap / 1000)}k tok
-              {continuous.memoryChars > 0 && ` · 🧠 ${(continuous.memoryChars / 1000).toFixed(1)}k`}
-            </span>
+            <>
+              <span className="assistant-cont-stats muted">
+                {continuous.running
+                  ? `▶ ${continuous.ticks} scanů`
+                  : `⏸ ${continuous.reason}`}
+                {' · '}{(continuous.budgetUsed / 1000).toFixed(1)}k/{Math.round(continuous.budgetCap / 1000)}k tok
+                {continuous.memoryChars > 0 && ` · 🧠 ${(continuous.memoryChars / 1000).toFixed(1)}k`}
+              </span>
+              <details className="assistant-memory">
+                <summary>
+                  🧠 paměť session {continuous.memoryChars > 0 ? `(${(continuous.memoryChars / 1000).toFixed(1)}k znaků)` : '(zatím prázdná)'}
+                </summary>
+                <div className="assistant-memory-body">
+                  {continuous.memorySummary
+                    ? continuous.memorySummary
+                    : 'Asistent zatím nemá kondenzovanou paměť — vytvoří se po několika scanů z transcriptu.'}
+                </div>
+              </details>
+            </>
           )}
         </div>
       )}
@@ -405,6 +548,53 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
           ))}
         </div>
       )}
+      <div className="assistant-transcript-tools">
+        <div className="assistant-search-row">
+          <input
+            value={transcriptQuery}
+            aria-label="Hledat v transcriptu"
+            placeholder="Hledat v transcriptu…"
+            onChange={(e) => setTranscriptQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                jumpTranscriptMatch(e.shiftKey ? -1 : 1)
+              } else if (e.key === 'Escape' && transcriptQuery) {
+                setTranscriptQuery('')
+              }
+            }}
+          />
+          <span className={`assistant-search-count ${transcriptQuery && !searchMatchIds.length ? 'no-hit' : ''}`}>
+            {transcriptQuery
+              ? searchMatchIds.length
+                ? `${searchMatchIds.length} shod`
+                : 'bez shody'
+              : ''}
+          </span>
+          <button type="button" title="Předchozí výsledek (Shift+Enter)" disabled={!searchMatchIds.length} onClick={() => jumpTranscriptMatch(-1)}>
+            ↑
+          </button>
+          <button type="button" title="Další výsledek (Enter)" disabled={!searchMatchIds.length} onClick={() => jumpTranscriptMatch(1)}>
+            ↓
+          </button>
+        </div>
+        <div className="assistant-filter-row" aria-label="Filtr kanálu transcriptu">
+          {([
+            ['all', 'Vše'],
+            ['mic', '🎤 DM'],
+            ['sys', '🔊 hráči']
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={sourceFilter === value ? 'active' : ''}
+              onClick={() => setSourceFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="assistant-feed" ref={feedRef} onScroll={onFeedScroll}>
         {segments.length === 0 && (
           <p className="muted assistant-empty">
@@ -412,11 +602,31 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
             (🎤 ty) a systémového zvuku (🔊 hráči na Discordu, hudba…).
           </p>
         )}
-        {segments.map((s) => (
-          <div key={s.id} className={`assistant-seg assistant-seg-${s.source}`}>
+        {segments.length > 0 && filteredSegments.length === 0 && (
+          <p className="muted assistant-empty">Pro zvolený kanál zatím nic není.</p>
+        )}
+        {filteredSegments.map((s) => (
+          <div
+            key={s.id}
+            id={`assistant-segment-${s.id}`}
+            className={`assistant-seg assistant-seg-${s.source} ${searchMatchSet.has(s.id) ? 'search-hit' : ''} ${activeMatchId === s.id ? 'search-current' : ''}`}
+          >
             <span className="assistant-seg-icon">{s.source === 'mic' ? '🎤' : '🔊'}</span>
             <span className="assistant-seg-time">{fmtWall(s.wall)}</span>
-            <span className="assistant-seg-text">{s.text}</span>
+            <span className="assistant-seg-text">
+              {highlightTextParts(s.text, transcriptQuery).map((part, i) =>
+                part.match ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>
+              )}
+            </span>
+            <button
+              type="button"
+              className="assistant-bookmark"
+              title={bookmarkedIds.has(s.id) ? 'Už zapsáno v live session logu' : 'Zapsat tento úsek jako poznámku do live session logu'}
+              disabled={bookmarkBusyId === s.id || bookmarkedIds.has(s.id)}
+              onClick={() => void bookmarkSegment(s)}
+            >
+              {bookmarkBusyId === s.id ? '…' : bookmarkedIds.has(s.id) ? '✓' : '🔖'}
+            </button>
           </div>
         ))}
       </div>

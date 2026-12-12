@@ -37,12 +37,11 @@ import type {
   AiWriteOperation,
   AiWritePreview,
   AssistantStatus,
-  TranscriptSegment
-,
+  TranscriptSegment,
   AssistantHint,
   AssistantHintKind,
-  AssistantHintStatus
-,
+  AssistantHintStatus,
+  AssistantHintCreatedEvent,
   ContinuousState,
   TranscriptCorrection,
   AssistantHealthItem
@@ -237,6 +236,7 @@ export interface DmApi {
   assistantHints(campaignId: string): Promise<AssistantHint[]>
   assistantHintStatus(id: number, status: AssistantHintStatus): Promise<boolean>
   onAssistantHint(cb: (hint: AssistantHint) => void): () => void
+  onAssistantHintCreated(cb: (hint: AssistantHintCreatedEvent) => void): () => void
   onAssistantHintBusy(cb: (busy: boolean) => void): () => void
     assistantCorrections: (campaignId: string) => Promise<TranscriptCorrection[]>
   assistantCorrectionAdd: (campaignId: string, mishearing: string, canonical: string) => Promise<boolean>

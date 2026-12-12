@@ -269,6 +269,12 @@ export function getDb(): Database.Database {
       last_segment_id INTEGER DEFAULT 0,
       updated_at TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS assistant_scan_state (
+      session_id INTEGER PRIMARY KEY REFERENCES session_run(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      last_segment_id INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS pc (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -825,6 +831,40 @@ export function upsertSessionMemory(row: {
        VALUES (@session_id, @campaign, @summary, @last_segment_id, datetime('now'))
        ON CONFLICT(session_id) DO UPDATE SET
          summary = excluded.summary,
+         last_segment_id = excluded.last_segment_id,
+         updated_at = datetime('now')`
+    )
+    .run(row)
+}
+
+export interface AssistantScanStateRow {
+  session_id: number
+  campaign: string
+  last_segment_id: number
+  updated_at: string
+}
+
+/** persisted continuous-scan watermark. Keeping it in SQLite (not only in the
+ * main-process memory) lets a restarted app resume exactly after the last scan
+ * attempt instead of skipping transcript written shortly before shutdown. */
+export function getAssistantScanState(sessionId: number): AssistantScanStateRow | null {
+  return (
+    (getDb().prepare('SELECT * FROM assistant_scan_state WHERE session_id = ?').get(sessionId) as
+      | AssistantScanStateRow
+      | undefined) ?? null
+  )
+}
+
+export function upsertAssistantScanState(row: {
+  session_id: number
+  campaign: string
+  last_segment_id: number
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO assistant_scan_state (session_id, campaign, last_segment_id, updated_at)
+       VALUES (@session_id, @campaign, @last_segment_id, datetime('now'))
+       ON CONFLICT(session_id) DO UPDATE SET
          last_segment_id = excluded.last_segment_id,
          updated_at = datetime('now')`
     )
