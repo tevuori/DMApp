@@ -155,7 +155,7 @@ export interface DmApi {
   deleteEncounterPreset(id: number): Promise<boolean>
   loadActiveCombat(campaign: string, fileRel: string): Promise<CombatState | null>
   getCombatEvents(combatId: string, limit?: number): Promise<CombatEvent[]>
-  commitCombat(commit: CombatCommit): Promise<boolean>
+  commitCombat(commit: CombatCommit): Promise<CombatState>
   deleteCombat(combatId: string): Promise<boolean>
   logRoll(entry: {
     expression: string

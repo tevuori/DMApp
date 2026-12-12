@@ -256,6 +256,10 @@ export interface PlayerCharacter {
   ac: number
   maxHp: number
   hp: number
+  /** dexterity modifier used for initiative and tie-breaks */
+  dexMod: number
+  /** raw JSON character-sheet payload imported from D&D Beyond-like PDFs */
+  dataJson: string
   /** skill modifiers — passive score = 10 + bonus */
   percBonus: number
   insBonus: number
@@ -264,6 +268,67 @@ export interface PlayerCharacter {
   /** JSON array of active condition/injury names */
   conditions: string
   notes: string
+}
+
+export type PcAbilityKey = 'STR' | 'DEX' | 'CON' | 'INT' | 'WIS' | 'CHA'
+
+/** normalized attack row from the imported character-sheet JSON payload */
+export interface PcSheetAttack {
+  name: string
+  /** numeric hit bonus parsed from values such as '+6' or 6 */
+  toHit?: number
+  /** original hit text when it was present in the source payload */
+  hitText?: string
+  /** rollable/flat damage parts; flat values use a numeric expr such as '3' */
+  damage: DamagePart[]
+  /** original damage text, useful as a compact fallback label */
+  damageText: string
+  notes: string
+}
+
+/** spellcasting summary with common list names lifted out for easy UI access */
+export interface PcSheetSpellcasting {
+  ability?: string
+  saveDC?: number
+  attackBonus?: number
+  source?: string
+  slots: Record<string, number>
+  cantrips: string[]
+  level1: string[]
+  alwaysPrepared: string[]
+  listedSpells: string[]
+  sources: string[]
+  /** additional array-valued spell lists keyed by their original JSON key */
+  otherLists: Record<string, string[]>
+  spellListNote?: string
+}
+
+/**
+ * Tolerant normalized view of pc.data_json. Missing or malformed pieces are
+ * represented as empty records/arrays instead of throwing; unknown source keys
+ * intentionally stay only in the raw pc.data_json payload.
+ */
+export interface PcSheetData {
+  source?: Record<string, unknown>
+  species?: string
+  lineage?: string
+  background?: string
+  subclass?: string
+  abilities: Partial<Record<PcAbilityKey, number>>
+  savingThrows: Partial<Record<PcAbilityKey, number>>
+  passive: Record<string, number>
+  speed: Record<string, number>
+  proficiencyBonus?: number
+  initiative?: number
+  hitDice?: string
+  attacks: PcSheetAttack[]
+  features: string[]
+  senses: string[]
+  defenses: string[]
+  spellcasting: PcSheetSpellcasting | null
+  currency: Record<string, number>
+  inventoryNote?: string
+  unarmedStrikeNote?: string
 }
 
 export interface PcItem {
@@ -334,6 +399,9 @@ export type SessionEventKind =
   | 'pc_damage'
   | 'pc_heal'
   | 'pc_condition'
+  | 'combat_start'
+  | 'combat_end'
+  | 'combat_event'
 
 export type ManualSessionEventKind = Extract<SessionEventKind, 'note' | 'monster_kill'>
 
@@ -460,6 +528,8 @@ export interface Combatant {
   ac?: number
   maxHp: number
   hp: number
+  /** internal PC-HP synchronization lineage token written by the main-process DB; clients must preserve it verbatim */
+  hpSyncRev?: number
   tempHp: number
   conditions: string[]
   concentration: string | null
@@ -504,6 +574,8 @@ export type CombatEventKind =
 
 export interface CombatEvent {
   id?: number
+  /** client-generated idempotency key; repeated commits of the same mutation must not duplicate it */
+  clientId?: string
   combatId: string
   campaign: string
   fileRel: string

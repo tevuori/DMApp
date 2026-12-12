@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PcItem, PlayerCharacter, PartySnapshot } from '../../../shared/types'
 import { ATTUNEMENT_LIMIT, canAttune, parsePcConditions, passiveScore } from '../../../shared/partyMath'
+import { parsePcSheetData } from '../../../shared/pcSheet'
 
 const CONDITION_SUGGESTIONS = [
   'otupělá',
@@ -24,6 +25,8 @@ function blankPc(campaign: string): Omit<PlayerCharacter, 'id'> {
     ac: 10,
     maxHp: 10,
     hp: 10,
+    dexMod: 0,
+    dataJson: '{}',
     percBonus: 0,
     insBonus: 0,
     invBonus: 0,
@@ -156,6 +159,14 @@ export function PartyPanel({ campaignId }: { campaignId: string | null }): React
                 onChange={(e) => setDraft({ ...draft, hp: num(e.target.value, 0) })}
               />
             </label>
+            <label className="pc-num" title="DEX modifikátor pro iniciativu">
+              DEX
+              <input
+                type="number"
+                value={draft.dexMod}
+                onChange={(e) => setDraft({ ...draft, dexMod: num(e.target.value, 0) })}
+              />
+            </label>
           </div>
           <div className="pc-form-row">
             <label className="pc-num" title="Bonus dovednosti Vnímání — pasivní hodnota = 10 + bonus">
@@ -244,6 +255,8 @@ function PcCard({
   useEffect(reloadItems, [pc.id])
 
   const conditions = parsePcConditions(pc.conditions)
+  const sheetAttacks = parsePcSheetData(pc.dataJson).attacks
+  const dexMod = Number.isFinite(pc.dexMod) ? pc.dexMod : 0
   const attunedCount = items.filter((i) => i.attuned).length
   const hpPct = pc.maxHp > 0 ? Math.round((pc.hp / pc.maxHp) * 100) : 0
 
@@ -274,6 +287,9 @@ function PcCard({
         </span>
         <span className="pc-ac" title="AC">
           🛡 {pc.ac}
+        </span>
+        <span className="pc-passive" title="DEX modifikátor pro iniciativu">
+          DEX {dexMod >= 0 ? `+${dexMod}` : dexMod}
         </span>
         <span className="pc-passive" title="Pasivní Vnímání / Vhled / Pátrání">
           👁 {passiveScore(pc.percBonus)} · 🧠 {passiveScore(pc.insBonus)} · 🔍{' '}
@@ -347,6 +363,23 @@ function PcCard({
 
           {pc.languages && <div className="muted small">Jazyky: {pc.languages}</div>}
           {pc.notes && <div className="muted small">📝 {pc.notes}</div>}
+          {sheetAttacks.length > 0 && (
+            <div className="pc-attacks">
+              <h5 className="pc-items-h">Útoky ze sheetu</h5>
+              {sheetAttacks.slice(0, 5).map((attack, index) => (
+                <div key={`${attack.name}-${index}`} className="pc-attack-row" title={attack.notes || undefined}>
+                  <strong>{attack.name}</strong>
+                  <span>
+                    {attack.toHit !== undefined ? `zásah ${attack.toHit >= 0 ? '+' : ''}${attack.toHit}` : 'bez hodu na zásah'}
+                    {attack.damageText ? ` · ${attack.damageText}` : ''}
+                  </span>
+                </div>
+              ))}
+              {sheetAttacks.length > 5 && (
+                <div className="muted small">…a další {sheetAttacks.length - 5} v boji u aktivní postavy</div>
+              )}
+            </div>
+          )}
 
           <h5 className="pc-items-h">
             Inventář{' '}

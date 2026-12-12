@@ -10,6 +10,7 @@ export interface DiceMacroDraft {
 export function normalizeDiceExpression(expression: string): string | null {
   const parsed = parseDice(expression)
   if (!parsed) return null
+  if (parsed.count === 0 && parsed.sides === 0) return `${parsed.modifier}`
   const mod = parsed.modifier
     ? parsed.modifier > 0
       ? `+${parsed.modifier}`

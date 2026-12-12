@@ -169,7 +169,7 @@ const api = {
     ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
   getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>
     ipcRenderer.invoke('combat:events', combatId, limit),
-  commitCombat: (commit: CombatCommit): Promise<boolean> =>
+  commitCombat: (commit: CombatCommit): Promise<CombatState> =>
     ipcRenderer.invoke('combat:commit', commit),
   deleteCombat: (combatId: string): Promise<boolean> =>
     ipcRenderer.invoke('combat:delete', combatId),

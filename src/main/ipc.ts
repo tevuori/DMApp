@@ -511,10 +511,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     getActiveCombat(campaign, fileRel)
   )
   ipcMain.handle('combat:events', (_e, combatId: string, limit?: number) => getCombatEvents(combatId, limit))
-  ipcMain.handle('combat:commit', (_e, commit: CombatCommit) => {
-    commitCombat(commit)
-    return true
-  })
+  ipcMain.handle('combat:commit', (_e, commit: CombatCommit) => commitCombat(commit))
   ipcMain.handle('combat:delete', (_e, combatId: string) => {
     deleteCombat(combatId)
     return true

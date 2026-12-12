@@ -59,7 +59,7 @@ test('formatTranscript labels mic as DM and sys as hráči with HH:MM:SS', () =>
 function pc(over: Partial<PlayerCharacter>): PlayerCharacter {
   return {
     id: 1, campaign: 'c1', name: 'Kael', player: '', className: 'fighter', level: 5,
-    ac: 16, maxHp: 45, hp: 34, percBonus: 2, insBonus: 1, invBonus: 0,
+    ac: 16, maxHp: 45, hp: 34, dexMod: 1, dataJson: '{}', percBonus: 2, insBonus: 1, invBonus: 0,
     languages: '', conditions: '[]', notes: '', ...over
   }
 }

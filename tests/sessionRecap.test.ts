@@ -56,6 +56,37 @@ function event(id: number, minute: number, text: string): SessionEvent {
   }
 }
 
+test('serializeSessionEvents renders combat mirrors in Czech without internal sync metadata', () => {
+  const combatEvent: SessionEvent = {
+    id: 10,
+    session_id: 1,
+    campaign: 'c1',
+    kind: 'combat_event',
+    text: 'Áša dostává 7 slashing — HP 7→0 — Áša je na 0 HP',
+    data: JSON.stringify({
+      source: 'combat',
+      combatName: 'Test encounter',
+      round: 2,
+      combatDedupe: 'internal-hash',
+      combatData: { hpBefore: 7, hpAfter: 0 }
+    }),
+    ts: '2026-01-01 10:02:00'
+  }
+  const endEvent: SessionEvent = {
+    ...combatEvent,
+    id: 11,
+    kind: 'combat_end',
+    text: 'Boj skončil po 2 kolech',
+    ts: '2026-01-01 10:03:00'
+  }
+  const out = serializeSessionEvents([combatEvent, endEvent], '2026-01-01 10:00:00')
+  assert.match(out, /\[\+02:00\] boj: Áša dostává 7 slashing/)
+  assert.match(out, /\(Test encounter · kolo 2\)/)
+  assert.match(out, /\[\+03:00\] boj skončil: Boj skončil po 2 kolech/)
+  assert.ok(!out.includes('internal-hash'))
+  assert.ok(!out.includes('hpBefore'))
+})
+
 test('serializeSessionEvents keeps chronology and marks truncation', () => {
   const events = [event(1, 0, 'začátek'), event(2, 1, 'party jedná s X'), event(3, 2, 'získali mapu')]
   const full = serializeSessionEvents(events, '2026-01-01 10:00:00', 12000)
