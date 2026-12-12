@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
 import type { FSWatcher } from 'fs'
 import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery } from './campaigns'
 import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
+import { refreshRulesIndex, searchRulesReference } from './rulesIndex'
 import { removeSectionFromText } from './sections'
 import { getSettings, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
@@ -312,6 +313,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     searchLoreFts(campaign, query)
   )
   ipcMain.handle('lore:refresh', (_e, campaign: string) => refreshLoreIndex(campaign))
+  ipcMain.handle('rules:search', (_e, campaign: string, query: string, limit?: number) =>
+    searchRulesReference(campaign, query, limit)
+  )
+  ipcMain.handle('rules:status', (_e, campaign: string) => refreshRulesIndex(campaign))
 
   // --- entities (npc/place/faction/artifact) + aliasy + backlinky ---
   ipcMain.handle('entity:list', (_e, campaign: string) => listEntities(campaign))

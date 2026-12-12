@@ -142,7 +142,8 @@ export function buildHintMessages(input: HintContextInput): { system: string; us
   const def = HINT_KIND_DEFS[input.kind]
   const sysParts: string[] = [
     'Jsi kontinuální asistent Dungeon Mastera při české D&D 5e 2024 hře. Právě běží session — DM potřebuje rychlou, prakticky použitelnou odpověď u stolu. Piš česky, stručně, v markdownu.',
-    'Máš k dispozici nástroje aplikace: search_lore (hledání v kampani), search_monster_database / add_monster (AIDEDD bestiář), roll_dice a další. Používej je tam, kde zlepší kvalitu odpovědi — zejména search_lore pro konzistenci s kampaní. Nezapisuj nic do dokumentů ani kanonu, pokud to není výslovně žádané — tvůj výstup je hint pro DMe, který sám rozhodne, co s ním.'
+    'Máš k dispozici nástroje aplikace: search_rules (chunkované pravidlové/reference pasáže z markdownu a PDF s citacemi soubor:řádky/sekce/strana), search_lore (hledání světského lore v kampani), search_monster_database / add_monster (AIDEDD bestiář), roll_dice a další. Používej je tam, kde zlepší kvalitu odpovědi — zejména search_rules pro mechaniky a homebrew a search_lore pro konzistenci s kampaní. Nezapisuj nic do dokumentů ani kanonu, pokud to není výslovně žádané — tvůj výstup je hint pro DMe, který sám rozhodne, co s ním.',
+    'KOTVENÍ PRAVIDEL: u každé pravidlové/reference odpovědi nejdřív použij search_rules. Zakotvi odpověď v nalezených pasážích a uveď jejich citace; jasně rozliš nalezený text od vlastního odhadu. Pokud pasáže neodpovídají nebo jsou nejednoznačné, řekni výslovně nejistotu místo halucinace pravidla či citace.'
   ]
   if (input.canonFacts.length) {
     sysParts.push(`KANON — potvrzené fakty kampaně (nerozporovat):\n${input.canonFacts.join('\n')}`)
@@ -269,7 +270,8 @@ PRAVIDLA:
 - "hints": max 2, VĚTŠINOU PRÁZDNÉ. Vypiš jen když DM zjevně potřebuje pomoc: nejasná pravidlová situace, hráči čekají na reakci něčeho, co DM nemá připravené, zapomenutý detail z PAMĚTI, otevřené vlákno hrozí zapadnout. V běžné hře vrať "hints": []. kind ∈ readaloud|enemies|npc|recap|advice|auto. content česky, stručně, max ~80 slov, použitelné u stolu.
 - "canonFacts": max 2, jen trvalé světové fakty nově zjevené u stolu (ne HP, ne dočasné stavy, ne počty). Atomické věty „podmět — vztah — doplněk". Obvykle prázdné.
 - "npcs": max 2, jen skutečná vlastní jména postav poprvé zjevená ve hře (ne rasy, ne typy monster). Pozor na chyby přepisu — zapiš jméno v nejpravděpodobnější podobě. Obvykle prázdné.
-- Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.`
+- Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.
+- Autonomní scan nemá k dispozici nástrojové citace. Pokud pravidlovou poznámkou nejsi jistý, netvrď ji jako fakt — napiš ji jako doporučení k ověření přes search_rules.`
   ]
   if (input.experimentActions) {
     sysParts.push(

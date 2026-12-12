@@ -201,6 +201,57 @@ export interface LoreHit {
   heading?: string
 }
 
+// ---- rules/reference retrieval ----
+
+/** one citable chunk from the rules/reference index */
+export interface RulesHit {
+  /** file path relative to workspace root */
+  file: string
+  /** 1-based markdown line; undefined for PDFs */
+  line?: number
+  /** inclusive end line for markdown chunks */
+  endLine?: number
+  /** 1-based physical PDF page */
+  page?: number
+  /** parent heading breadcrumb for markdown chunks */
+  heading?: string
+  /** chunk body (bounded, with overlap inside long sections) */
+  text: string
+  kind: 'markdown' | 'pdf'
+  /** current-campaign markdown is campaign scope; rule files/PDFs are global */
+  scope: 'campaign' | 'global'
+  ruleLike: boolean
+  /** deterministic source tier used for ranking, lower is better */
+  sourcePriority: number
+}
+
+export interface RulesIndexStatus {
+  /** files seen in the workspace scan (markdown+pdf candidates) */
+  scannedFiles: number
+  /** files belonging to the deterministic rules corpus for this campaign */
+  eligibleFiles: number
+  /** files newly reindexed by this refresh */
+  reindexedFiles: number
+  /** total corpus files already in a healthy index state */
+  indexedFiles: number
+  /** PDF files in the corpus */
+  pdfFiles: number
+  indexedPdfFiles: number
+  /** PDFs with extraction errors or no usable converter */
+  skippedPdfFiles: number
+  /** PDFs not converted yet because indexing is deliberately rate-limited */
+  pendingPdfFiles: number
+  /** null = no PDF in corpus / not checked */
+  pdftotextAvailable: boolean | null
+  /** short human-readable indexing/conversion errors (bounded) */
+  errors: string[]
+}
+
+export interface RulesSearchResult {
+  hits: RulesHit[]
+  status: RulesIndexStatus
+}
+
 export interface CanonFact {
   id: number
   campaign: string

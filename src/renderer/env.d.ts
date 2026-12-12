@@ -45,7 +45,9 @@ import type {
 ,
   ContinuousState,
   TranscriptCorrection,
-  AssistantHealthItem
+  AssistantHealthItem,
+  RulesIndexStatus,
+  RulesSearchResult
 } from '../shared/types'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
@@ -96,6 +98,8 @@ export interface DmApi {
   deleteRelation(id: number): Promise<boolean>
   searchLore(campaign: string, query: string): Promise<LoreHit[]>
   refreshLoreIndex(campaign: string): Promise<number>
+  searchRules(campaign: string, query: string, limit?: number): Promise<RulesSearchResult>
+  rulesIndexStatus(campaign: string): Promise<RulesIndexStatus>
   listEntities(campaign: string): Promise<EntityWithAliases[]>
   upsertEntity(e: Omit<DbEntity, 'id'>): Promise<boolean>
   updateEntity(

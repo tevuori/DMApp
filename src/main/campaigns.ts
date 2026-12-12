@@ -8,7 +8,7 @@ const IMG = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'])
 const PDF = new Set(['.pdf'])
 
 /** Directories that are tooling/projects, not campaign content */
-const IGNORED_DIRS = new Set([
+export const IGNORED_DIRS = new Set([
   'node_modules', 'DMApp', 'DMmap', 'dungeon-revealer', 'dm-screen',
   'DM screen', 'data', 'nimblehold-analysis', 'nimblehold-reference',
   '3d-print', '.git', 'out', 'dist', 'build', 'src', 'public', 'server',
@@ -17,7 +17,14 @@ const IGNORED_DIRS = new Set([
 ])
 
 /** Top-level dirs that are code/tooling projects — matched by prefix */
-const IGNORED_DIR_PREFIXES = ['DMmap-wt-', 'release', 'out-web']
+export const IGNORED_DIR_PREFIXES = ['DMmap-wt-', 'release', 'out-web']
+
+export interface ScanDirOptions {
+  /** callers with a different content/tooling boundary (rules reference scan)
+   * may override the default campaign ignore list */
+  ignoredDirs?: ReadonlySet<string>
+  ignoredDirPrefixes?: readonly string[]
+}
 
 /** Files never listed/indexed — tooling notes or secrets */
 const IGNORED_FILES = new Set([
@@ -32,7 +39,14 @@ function kindOf(ext: string): CampaignFile['kind'] {
   return 'other'
 }
 
-export function scanDir(root: string, dir: string, depth: number): CampaignFile[] {
+export function scanDir(
+  root: string,
+  dir: string,
+  depth: number,
+  options: ScanDirOptions = {}
+): CampaignFile[] {
+  const ignoredDirs = options.ignoredDirs ?? IGNORED_DIRS
+  const ignoredPrefixes = options.ignoredDirPrefixes ?? IGNORED_DIR_PREFIXES
   const out: CampaignFile[] = []
   const absDir = dir === '.' ? root : join(root, dir)
   let entries
@@ -46,8 +60,8 @@ export function scanDir(root: string, dir: string, depth: number): CampaignFile[
     const abs = join(absDir, e.name)
     const rel = dir === '.' ? e.name : join(dir, e.name)
     if (e.isDirectory()) {
-      if (depth > 0 && !IGNORED_DIRS.has(e.name) && !IGNORED_DIR_PREFIXES.some((p) => e.name.startsWith(p)))
-        out.push(...scanDir(root, rel, depth - 1))
+      if (depth > 0 && !ignoredDirs.has(e.name) && !ignoredPrefixes.some((p) => e.name.startsWith(p)))
+        out.push(...scanDir(root, rel, depth - 1, options))
       continue
     }
     if (IGNORED_FILES.has(e.name)) continue
