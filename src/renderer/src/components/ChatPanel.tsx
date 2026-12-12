@@ -167,6 +167,7 @@ export function ChatPanel({
       aiSafety: { ...s.aiSafety, dryRun: checked },
       generation: s.generation,
       dungeonRevealer: s.dungeonRevealer,
+      discord: s.discord,
       assistant: s.assistant
     })
     setNotice(checked ? 'Dry-run zapnutý — AI dokumenty nezmění.' : 'Dry-run vypnutý.')

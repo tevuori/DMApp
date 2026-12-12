@@ -5,7 +5,7 @@ import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery } from './cam
 import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
 import { refreshRulesIndex, searchRulesReference } from './rulesIndex'
 import { removeSectionFromText } from './sections'
-import { getSettings, saveSettings } from './settings'
+import { getSettings, maskSettingsForRenderer, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
 import type { AgentCtx } from './llmTools'
 import {
@@ -97,6 +97,8 @@ import { continuousState, initContinuousLoop, reconcileContinuousLoop } from './
 import { scanAssets } from './assets'
 import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
 import { requestAiApproval, resolveAiApproval } from './aiApproval'
+import { sendDiscordTestMessage, sendDiscordWebhookMessage } from './discordWebhook'
+import { isDiscordWebhookUrl } from '../shared/discordWebhook'
 import type {
   AppSettings,
   ChatMessage,
@@ -108,8 +110,8 @@ import type {
   EncounterPresetEntry,
   LootItem,
   ManualSessionEventKind,
-  PlayerCharacter
-,
+  PlayerCharacter,
+  SettingsSavePayload,
   AssistantHintKind,
   AssistantHintStatus
 } from '../shared/types'
@@ -161,14 +163,15 @@ function isNpcName(name: string): boolean {
 export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('campaigns:list', () => listCampaigns())
 
-  ipcMain.handle('settings:get', () => {
-    const s = getSettings()
-    // never leak full key to renderer logs — send masked + length
-    return { ...s, llm: { ...s.llm, apiKeySet: s.llm.apiKey.length > 0 } }
-  })
+  ipcMain.handle('settings:get', () => maskSettingsForRenderer(getSettings()))
 
-  ipcMain.handle('settings:save', (_e, next: AppSettings & { apiKey?: string }) => {
+  ipcMain.handle('settings:save', (_e, next: SettingsSavePayload) => {
     const cur = getSettings()
+    const incomingWebhook = next.discord?.webhookUrl?.trim() ?? ''
+    if (incomingWebhook && !isDiscordWebhookUrl(incomingWebhook)) {
+      throw new Error('Discord webhook URL musí začínat https://discord.com/api/webhooks/ nebo https://canary.discord.com/api/webhooks/.')
+    }
+    const validIncomingWebhook = incomingWebhook
     const merged: AppSettings = {
       workspaceRoot: next.workspaceRoot ?? cur.workspaceRoot,
       llm: {
@@ -193,6 +196,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         baseUrl: next.dungeonRevealer?.baseUrl ?? cur.dungeonRevealer.baseUrl,
         passwordFile: next.dungeonRevealer?.passwordFile ?? cur.dungeonRevealer.passwordFile
       },
+      discord: {
+        // blank input means "keep stored webhook"; clearing is explicit because
+        // the renderer normally receives only the masked/empty copy
+        webhookUrl: next.clearDiscordWebhook ? '' : validIncomingWebhook || cur.discord.webhookUrl
+      },
       assistant: {
         pythonPath: next.assistant?.pythonPath ?? cur.assistant.pythonPath,
         modelDir: next.assistant?.modelDir ?? cur.assistant.modelDir,
@@ -215,6 +223,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     reconcileContinuousLoop()
     return true
   })
+
+  // Discord webhook — explicit user-triggered sends only; the URL never leaves main.
+  ipcMain.handle('discord:test', (_e, webhookUrl?: string) => sendDiscordTestMessage(webhookUrl))
+  ipcMain.handle('discord:send', (_e, content: string) => sendDiscordWebhookMessage(content))
 
   ipcMain.handle('fs:read', (_e, relPath: string) => {
     const abs = resolveInWorkspace(relPath)
@@ -671,6 +683,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         checklistJson: string
         elapsedMs: number
         runningSinceMs: number | null
+        currentSceneAnchor?: string | null
+        currentSceneStartedSec?: number | null
+        sceneStartsJson?: string
       }
     ) => {
       if (!state.campaign || !state.fileRel) return false

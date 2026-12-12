@@ -374,6 +374,9 @@ export function getDb(): Database.Database {
       checklist_json TEXT NOT NULL DEFAULT '{}',
       elapsed_ms INTEGER NOT NULL DEFAULT 0,
       running_since_ms INTEGER,
+      current_scene_anchor TEXT,
+      current_scene_started_sec INTEGER,
+      scene_starts_json TEXT NOT NULL DEFAULT '{}',
       updated_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (campaign, file_rel)
     );
@@ -433,6 +436,7 @@ export function getDb(): Database.Database {
     `)
   }
   migrateCanonPc(db)
+  migrateSessionUiState(db)
   // migrate existing NPC rows into the generalized entity table (one-off,
   // INSERT OR IGNORE is idempotent) — npc table stays the primary NPC store,
   // entity rows mirror it for unified alias/mention/highlight matching
@@ -465,6 +469,25 @@ function migrateCanonPc(database: Database.Database): void {
   const cols = database.prepare('PRAGMA table_info(canon_fact)').all() as { name: string }[]
   if (!cols.some((c) => c.name === 'pc')) {
     database.exec("ALTER TABLE canon_fact ADD COLUMN pc TEXT DEFAULT ''")
+  }
+}
+
+/**
+ * Older session_ui_state rows only had checklist_json + timer columns. Add the
+ * current-scene/exact-start columns in place. Scene starts deliberately live in
+ * their own column so checklist_json remains the legacy anchor→seconds object.
+ * The column checks make the migration safe to run on every app start.
+ */
+function migrateSessionUiState(database: Database.Database): void {
+  const cols = getDbCols(database, 'session_ui_state')
+  if (!cols.includes('current_scene_anchor')) {
+    database.exec('ALTER TABLE session_ui_state ADD COLUMN current_scene_anchor TEXT')
+  }
+  if (!cols.includes('current_scene_started_sec')) {
+    database.exec('ALTER TABLE session_ui_state ADD COLUMN current_scene_started_sec INTEGER')
+  }
+  if (!cols.includes('scene_starts_json')) {
+    database.exec("ALTER TABLE session_ui_state ADD COLUMN scene_starts_json TEXT NOT NULL DEFAULT '{}'")
   }
 }
 
@@ -954,6 +977,9 @@ interface SessionUiStateRow {
   checklist_json: string
   elapsed_ms: number
   running_since_ms: number | null
+  current_scene_anchor: string | null
+  current_scene_started_sec: number | null
+  scene_starts_json: string
   updated_at: string
 }
 
@@ -964,6 +990,9 @@ function sessionUiStateFromRow(row: SessionUiStateRow): SessionUiState {
     checklistJson: row.checklist_json,
     elapsedMs: row.elapsed_ms,
     runningSinceMs: row.running_since_ms,
+    currentSceneAnchor: row.current_scene_anchor ?? null,
+    currentSceneStartedSec: row.current_scene_started_sec ?? null,
+    sceneStartsJson: row.scene_starts_json ?? '{}',
     updatedAt: row.updated_at
   }
 }
@@ -981,16 +1010,47 @@ export function saveSessionUiState(state: {
   checklistJson: string
   elapsedMs: number
   runningSinceMs: number | null
+  /** optional for backward-compatible callers; null explicitly clears the anchor */
+  currentSceneAnchor?: string | null
+  currentSceneStartedSec?: number | null
+  /** optional exact anchor→start-second map; omission preserves the prior value */
+  sceneStartsJson?: string
 }): void {
+  const prior = getSessionUiState(state.campaign, state.fileRel)
+  const hasAnchor = Object.prototype.hasOwnProperty.call(state, 'currentSceneAnchor')
+  const hasStarted = Object.prototype.hasOwnProperty.call(state, 'currentSceneStartedSec')
+  const hasSceneStarts = Object.prototype.hasOwnProperty.call(state, 'sceneStartsJson')
+  const rawAnchor = hasAnchor ? state.currentSceneAnchor : prior?.currentSceneAnchor
+  const anchor = typeof rawAnchor === 'string' && rawAnchor.trim() ? rawAnchor.trim() : null
+  const rawStarted = hasStarted
+    ? state.currentSceneStartedSec
+    : hasAnchor
+      ? null
+      : prior?.currentSceneStartedSec
+  const started =
+    anchor !== null && typeof rawStarted === 'number' && Number.isFinite(rawStarted)
+      ? Math.max(0, Math.floor(rawStarted))
+      : null
+  const sceneStartsJson = hasSceneStarts
+    ? (typeof state.sceneStartsJson === 'string' && state.sceneStartsJson.trim()
+        ? state.sceneStartsJson
+        : '{}')
+    : prior?.sceneStartsJson ?? '{}'
+
   getDb()
     .prepare(
       `INSERT INTO session_ui_state
-        (campaign, file_rel, checklist_json, elapsed_ms, running_since_ms, updated_at)
-       VALUES (@campaign, @fileRel, @checklistJson, @elapsedMs, @runningSinceMs, datetime('now'))
+        (campaign, file_rel, checklist_json, elapsed_ms, running_since_ms,
+         current_scene_anchor, current_scene_started_sec, scene_starts_json, updated_at)
+       VALUES (@campaign, @fileRel, @checklistJson, @elapsedMs, @runningSinceMs,
+         @currentSceneAnchor, @currentSceneStartedSec, @sceneStartsJson, datetime('now'))
        ON CONFLICT(campaign, file_rel) DO UPDATE SET
         checklist_json = excluded.checklist_json,
         elapsed_ms = excluded.elapsed_ms,
         running_since_ms = excluded.running_since_ms,
+        current_scene_anchor = excluded.current_scene_anchor,
+        current_scene_started_sec = excluded.current_scene_started_sec,
+        scene_starts_json = excluded.scene_starts_json,
         updated_at = datetime('now')`
     )
     .run({
@@ -998,7 +1058,10 @@ export function saveSessionUiState(state: {
       fileRel: state.fileRel,
       checklistJson: state.checklistJson,
       elapsedMs: Math.max(0, Math.floor(state.elapsedMs)),
-      runningSinceMs: state.runningSinceMs === null ? null : Math.floor(state.runningSinceMs)
+      runningSinceMs: state.runningSinceMs === null ? null : Math.floor(state.runningSinceMs),
+      currentSceneAnchor: anchor,
+      currentSceneStartedSec: started,
+      sceneStartsJson
     })
 }
 

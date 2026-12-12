@@ -36,6 +36,13 @@ describe('player recap export', () => {
     expect(out).toContain('• Vyhráli')
     expect(out).not.toContain('## Výsledek')
   })
+
+  it('redacts Discord webhook secrets even in manual export/copy paths', () => {
+    const webhook = 'https://discord.com/api/webhooks/123456789012345678/super-secret-token'
+    const draft = `## Recap\nParty přežila. ${webhook}`
+    expect(formatRecapForDiscord('c1', draft)).not.toContain('super-secret-token')
+    expect(playerRecapMarkdown('c1', draft)).not.toContain('super-secret-token')
+  })
 })
 
 describe('live spoiler hiding', () => {

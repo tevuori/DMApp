@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
-  AppSettings,
   CanonEvent,
   CanonFact,
   ContradictionResult,
@@ -20,6 +19,7 @@ import type {
   PartySnapshot,
   PcItem,
   PlayerCharacter,
+  SettingsSavePayload,
   AiApprovalRequest,
   AiWriteOperation,
   AssistantStatus,
@@ -51,8 +51,10 @@ import type {
 const api = {
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  saveSettings: (s: AppSettings & { apiKey?: string }) =>
+  saveSettings: (s: SettingsSavePayload) =>
     ipcRenderer.invoke('settings:save', s),
+  discordTest: (webhookUrl?: string) => ipcRenderer.invoke('discord:test', webhookUrl),
+  discordSend: (content: string) => ipcRenderer.invoke('discord:send', content),
   readFile: (rel: string) => ipcRenderer.invoke('fs:read', rel),
   writeFile: (rel: string, content: string) => ipcRenderer.invoke('fs:write', rel, content),
   appendFile: (rel: string, content: string) =>
@@ -234,6 +236,9 @@ const api = {
     checklistJson: string
     elapsedMs: number
     runningSinceMs: number | null
+    currentSceneAnchor?: string | null
+    currentSceneStartedSec?: number | null
+    sceneStartsJson?: string
   }) => ipcRenderer.invoke('session:saveUiState', state),
   listDiceMacros: (campaign: string): Promise<DiceMacro[]> =>
     ipcRenderer.invoke('diceMacros:list', campaign),

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -67,12 +67,22 @@ test('SQLite session log records manual and automatic events only while active',
       const rel = 'c1/ai-test.md'
       writeFileSync(join(workspace, rel), 'Základ dokumentu\n', 'utf-8')
       const settings = await import('../src/main/settings.js')
+      const maskedSettings = settings.maskSettingsForRenderer({
+        ...settings.DEFAULT_SETTINGS,
+        llm: { ...settings.DEFAULT_SETTINGS.llm, apiKey: 'secret-llm-key' },
+        discord: { webhookUrl: 'https://discord.com/api/webhooks/123456789012345678/secret-webhook-token' }
+      })
+      assert.equal(maskedSettings.llm.apiKey, '')
+      assert.equal(maskedSettings.llm.apiKeySet, true)
+      assert.equal(maskedSettings.discord.webhookUrl, '')
+      assert.equal(maskedSettings.discord.webhookConfigured, true)
       settings.saveSettings({
         workspaceRoot: workspace,
         llm: { baseUrl: 'http://test.invalid', apiKey: '', model: 'test' },
         aiSafety: { autoApprove: true, dryRun: false, snapshotKeep: 10 },
         generation: { geminiBridgePath: '/nonexistent', timeoutSec: 60 },
         dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
+        discord: { webhookUrl: '' },
         assistant: {
           ...settings.DEFAULT_SETTINGS.assistant,
           pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
@@ -105,12 +115,14 @@ test('SQLite session log records manual and automatic events only while active',
         aiSafety: { autoApprove: true, dryRun: true, snapshotKeep: 10 },
         generation: { geminiBridgePath: '/nonexistent', timeoutSec: 60 },
         dungeonRevealer: { baseUrl: 'https://example.invalid', passwordFile: '/nonexistent' },
+        discord: { webhookUrl: '' },
         assistant: {
           ...settings.DEFAULT_SETTINGS.assistant,
           pythonPath: '/nonexistent', modelDir: '/nonexistent', vadModel: '/nonexistent',
           micDevice: 'off', sysDevice: 'off', autoStartWithSession: false
         }
       })
+      assert.equal(statSync(join(userData, 'settings.json')).mode & 0o777, 0o600)
       const beforeDryRun = readFileSync(join(workspace, rel), 'utf-8')
       const dry = await safety.guardedDocumentWrite({
         fileRel: rel,
@@ -140,6 +152,46 @@ test('SQLite session log records manual and automatic events only while active',
     assert.equal(ui?.checklistJson, '{"scena-1":42}')
     assert.equal(ui?.elapsedMs, 61000)
     assert.equal(ui?.runningSinceMs, null)
+    assert.equal(ui?.currentSceneAnchor, null)
+    assert.equal(ui?.currentSceneStartedSec, null)
+    assert.equal(ui?.sceneStartsJson, '{}')
+
+    // current-scene/exact-start fields persist; omitting them in a backward-compatible save keeps them,
+    // while an explicit null clears the anchor without touching legacy checklist JSON.
+    db.saveSessionUiState({
+      campaign: 'c1',
+      fileRel: 'c1/test.md',
+      checklistJson: '{"scena-1":42}',
+      elapsedMs: 61000,
+      runningSinceMs: null,
+      currentSceneAnchor: 'scena-2',
+      currentSceneStartedSec: 123,
+      sceneStartsJson: '{"scena-2":100}'
+    })
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.currentSceneAnchor, 'scena-2')
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.currentSceneStartedSec, 123)
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.sceneStartsJson, '{"scena-2":100}')
+    db.saveSessionUiState({
+      campaign: 'c1',
+      fileRel: 'c1/test.md',
+      checklistJson: '{"scena-1":42,"scena-2":200}',
+      elapsedMs: 62000,
+      runningSinceMs: null
+    })
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.currentSceneAnchor, 'scena-2')
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.sceneStartsJson, '{"scena-2":100}')
+    db.saveSessionUiState({
+      campaign: 'c1',
+      fileRel: 'c1/test.md',
+      checklistJson: '{"scena-1":42,"scena-2":200}',
+      elapsedMs: 62000,
+      runningSinceMs: null,
+      currentSceneAnchor: null,
+      currentSceneStartedSec: null
+    })
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.currentSceneAnchor, null)
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.sceneStartsJson, '{"scena-2":100}')
+    assert.equal(db.getSessionUiState('c1', 'c1/test.md')?.checklistJson, '{"scena-1":42,"scena-2":200}')
 
     // custom dice macros are campaign-scoped and editable
     db.addDiceMacro({ campaign: 'c1', name: 'Zásah', expression: '1d20+6', targetName: 'Bandit' })

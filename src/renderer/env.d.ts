@@ -33,6 +33,7 @@ import type {
   SessionUiState,
   PcItem,
   PlayerCharacter,
+  SettingsSavePayload,
   AiApprovalRequest,
   AiWriteOperation,
   AiWritePreview,
@@ -61,6 +62,7 @@ import type {
   DrShareImageResult,
   DrTokenPatch
 } from '../shared/dr'
+import type { DiscordWebhookResult } from '../shared/discordWebhook'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
 
@@ -73,10 +75,17 @@ interface LlmResult {
   previews?: AiWritePreview[]
 }
 
+type RendererSettings = AppSettings & {
+  llm: AppSettings['llm'] & { apiKeySet?: boolean }
+  discord: AppSettings['discord'] & { webhookConfigured?: boolean }
+}
+
 export interface DmApi {
   listCampaigns(): Promise<Campaign[]>
-  getSettings(): Promise<AppSettings & { llm: { apiKeySet?: boolean } }>
-  saveSettings(s: AppSettings & { apiKey?: string }): Promise<boolean>
+  getSettings(): Promise<RendererSettings>
+  saveSettings(s: SettingsSavePayload): Promise<boolean>
+  discordTest(webhookUrl?: string): Promise<DiscordWebhookResult>
+  discordSend(content: string): Promise<DiscordWebhookResult>
   readFile(rel: string): Promise<FileResult>
   writeFile(rel: string, content: string): Promise<{ ok: boolean; error?: string }>
   appendFile(rel: string, content: string): Promise<{ ok: boolean; error?: string }>
@@ -218,6 +227,9 @@ export interface DmApi {
     checklistJson: string
     elapsedMs: number
     runningSinceMs: number | null
+    currentSceneAnchor?: string | null
+    currentSceneStartedSec?: number | null
+    sceneStartsJson?: string
   }): Promise<boolean>
   listDiceMacros(campaign: string): Promise<DiceMacro[]>
   addDiceMacro(macro: {

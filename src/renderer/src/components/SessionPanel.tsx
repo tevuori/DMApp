@@ -6,6 +6,22 @@ import { findSimilarFacts } from '../../../shared/canonWorkflow'
 import { passiveScore } from '../../../shared/partyMath'
 import { extractSoundtrack } from '../lib/audio'
 import { formatRecapForDiscord, playerRecapMarkdown } from '../lib/recapExport'
+import {
+  cleanSceneTitle,
+  computeScenePacing,
+  findNextSceneAnchor,
+  normalizeCurrentScene,
+  parseChecklistData,
+  parseSceneStartsJson,
+  projectPace,
+  type CurrentSceneState,
+  type PacingScene,
+  type SceneStartState
+} from '../lib/sessionPacing'
+import { buildSceneTableSummary, monsterMentionsForScene } from '../lib/sceneTable'
+import { extractSection } from '../lib/markdown'
+import { redactDiscordWebhookUrls } from '../../../shared/discordWebhook'
+import { SessionPreflight } from './SessionPreflight'
 
 interface Props {
   campaignId: string | null
@@ -40,14 +56,13 @@ export function SessionPanel({
   }, [docMeta])
   const monstersByScene = useMemo(() => {
     const m = new Map<string, string[]>()
-    for (const mon of docMeta?.monsters ?? []) {
-      if (!mon.sectionAnchor) continue
-      const arr = m.get(mon.sectionAnchor) ?? []
-      arr.push(mon.count ? `${mon.name}×${mon.count}` : mon.name)
-      m.set(mon.sectionAnchor, arr)
+    const monsters = docMeta?.monsters ?? []
+    for (const section of sections) {
+      const labels = monsterMentionsForScene(monsters, section.anchor)
+      if (labels.length) m.set(section.anchor, labels)
     }
     return m
-  }, [docMeta])
+  }, [docMeta, sections])
 
   const storageKey = `dmapp.checklist.${fileRel ?? 'none'}`
   const [checked, setChecked] = useState<CheckState>({})
@@ -87,9 +102,30 @@ export function SessionPanel({
   const startedAt = useRef<number>(0)
   const accumulated = useRef<number>(0)
   const [uiStateLoaded, setUiStateLoaded] = useState(false)
+  const [currentScene, setCurrentSceneState] = useState<CurrentSceneState | null>(null)
+  const currentSceneRef = useRef<CurrentSceneState | null>(null)
+  const [sceneStarts, setSceneStartsState] = useState<SceneStartState>({})
+  const sceneStartsRef = useRef<SceneStartState>({})
+  const [suggestedNextAnchor, setSuggestedNextAnchor] = useState<string | null>(null)
+
+  const setCurrentScene = useCallback((next: CurrentSceneState | null): void => {
+    currentSceneRef.current = next
+    setCurrentSceneState(next)
+  }, [])
+
+  const setSceneStarts = useCallback((next: SceneStartState): void => {
+    sceneStartsRef.current = next
+    setSceneStartsState(next)
+  }, [])
 
   const saveUiSnapshot = useCallback(
-    async (checklist: CheckState, elapsedMs: number, runningSinceMs: number | null): Promise<void> => {
+    async (
+      checklist: CheckState,
+      elapsedMs: number,
+      runningSinceMs: number | null,
+      scene: CurrentSceneState | null = currentSceneRef.current,
+      starts: SceneStartState = sceneStartsRef.current
+    ): Promise<void> => {
       if (!campaignId || !fileRel) return
       try {
         await window.api.saveSessionUiState({
@@ -97,7 +133,10 @@ export function SessionPanel({
           fileRel,
           checklistJson: JSON.stringify(checklist),
           elapsedMs,
-          runningSinceMs
+          runningSinceMs,
+          currentSceneAnchor: scene?.anchor ?? null,
+          currentSceneStartedSec: scene?.startedSec ?? null,
+          sceneStartsJson: JSON.stringify(starts)
         })
       } catch (err) {
         console.error('session ui state save failed', err)
@@ -105,21 +144,6 @@ export function SessionPanel({
     },
     [campaignId, fileRel]
   )
-
-  const parseChecklistJson = useCallback((json: string): CheckState => {
-    try {
-      const raw = JSON.parse(json || '{}') as unknown
-      if (Array.isArray(raw)) return Object.fromEntries(raw.map((a) => [String(a), 0]))
-      if (!raw || typeof raw !== 'object') return {}
-      return Object.fromEntries(
-        Object.entries(raw as Record<string, unknown>)
-          .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
-          .map(([k, v]) => [k, Math.max(0, Math.floor(v as number))])
-      )
-    } catch {
-      return {}
-    }
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -129,6 +153,9 @@ export function SessionPanel({
     startedAt.current = 0
     setElapsed(0)
     setRunning(false)
+    setCurrentScene(null)
+    setSceneStarts({})
+    setSuggestedNextAnchor(null)
 
     const load = async (): Promise<void> => {
       if (!campaignId || !fileRel) {
@@ -136,19 +163,30 @@ export function SessionPanel({
         return
       }
       let nextChecked: CheckState = {}
+      let nextSceneStarts: SceneStartState = {}
       let nextElapsed = 0
       let nextRunningSince: number | null = null
+      let nextCurrentScene: CurrentSceneState | null = null
       try {
         const stored = await window.api.getSessionUiState(campaignId, fileRel)
         if (stored) {
-          nextChecked = parseChecklistJson(stored.checklistJson)
+          const checklistData = parseChecklistData(stored.checklistJson)
+          nextChecked = checklistData.checked
+          nextSceneStarts = {
+            ...checklistData.sceneStarts,
+            ...parseSceneStartsJson(stored.sceneStartsJson)
+          }
           nextElapsed = stored.elapsedMs
           nextRunningSince = stored.runningSinceMs
+          nextCurrentScene = normalizeCurrentScene(
+            stored.currentSceneAnchor,
+            stored.currentSceneStartedSec
+          )
         } else {
           // one-way migration from the pre-SQLite checklist storage
           const legacyRaw = localStorage.getItem(storageKey)
           if (legacyRaw) {
-            nextChecked = parseChecklistJson(legacyRaw)
+            nextChecked = parseChecklistData(legacyRaw).checked
             await saveUiSnapshot(nextChecked, 0, null)
           }
         }
@@ -164,6 +202,8 @@ export function SessionPanel({
       } else {
         setElapsed(nextElapsed)
       }
+      setCurrentScene(nextCurrentScene)
+      setSceneStarts(nextSceneStarts)
       setChecked(nextChecked)
       setUiStateLoaded(true)
     }
@@ -171,7 +211,7 @@ export function SessionPanel({
     return () => {
       cancelled = true
     }
-  }, [campaignId, fileRel, storageKey, parseChecklistJson, saveUiSnapshot])
+  }, [campaignId, fileRel, storageKey, saveUiSnapshot, setCurrentScene, setSceneStarts])
 
   useEffect(() => {
     if (!running) return
@@ -204,10 +244,55 @@ export function SessionPanel({
 
   const elapsedSec = Math.floor(elapsed / 1000)
 
+  // ---- scene pacing model: all h2 checklist rows, enriched by numbered DocScene metadata ----
+  const pacingScenes = useMemo<PacingScene[]>(
+    () =>
+      sections.map((heading) => {
+        const scene = sceneByAnchor.get(heading.anchor)
+        return {
+          anchor: heading.anchor,
+          title: heading.text,
+          num: scene?.num,
+          budgetMin: scene?.budgetMin,
+          optional: scene?.optional
+        }
+      }),
+    [sections, sceneByAnchor]
+  )
+  const pacingInfos = useMemo(
+    () => computeScenePacing(pacingScenes, checked, currentScene, elapsedSec, { sceneStarts }),
+    [pacingScenes, checked, currentScene, elapsedSec, sceneStarts]
+  )
+  const pacingByAnchor = useMemo(
+    () => new Map(pacingInfos.map((info) => [info.anchor, info])),
+    [pacingInfos]
+  )
+  const paceProjection = useMemo(
+    () => projectPace(pacingScenes, pacingInfos, elapsedSec),
+    [pacingScenes, pacingInfos, elapsedSec]
+  )
+  const currentHeading = currentScene
+    ? sections.find((heading) => heading.anchor === currentScene.anchor) ?? null
+    : null
+  const currentPacing = currentScene ? pacingByAnchor.get(currentScene.anchor) ?? null : null
+  const currentTableSummary = useMemo(() => {
+    if (!currentScene || !docContent) return null
+    const section = extractSection(docContent, currentScene.anchor)
+    if (section === null) return null
+    return buildSceneTableSummary(section, docMeta?.monsters ?? [], currentScene.anchor)
+  }, [currentScene, docContent, docMeta])
+  const suggestedNextHeading = suggestedNextAnchor
+    ? sections.find((heading) => heading.anchor === suggestedNextAnchor) ?? null
+    : null
+
   // ---- live session lifecycle ----
   const [activeSession, setActiveSession] = useState<SessionRun | null>(null)
   const [recapSession, setRecapSession] = useState<SessionRun | null>(null)
   const [sessionError, setSessionError] = useState('')
+  const activeCurrentSession =
+    activeSession && activeSession.campaign === campaignId && activeSession.file_rel === (fileRel ?? '')
+      ? activeSession
+      : null
 
   const refreshSessions = useCallback(async (): Promise<void> => {
     const active = await window.api.getActiveSession()
@@ -246,12 +331,138 @@ export function SessionPanel({
     return created
   }, [campaignId, fileRel])
 
-  const toggle = (anchor: string): void => {
-    const next = { ...checked }
-    if (anchor in next) delete next[anchor]
-    else next[anchor] = elapsedSec
+  const sceneLabel = useCallback(
+    (anchor: string): string => {
+      const scene = pacingScenes.find((s) => s.anchor === anchor)
+      if (!scene) return anchor
+      const title = cleanSceneTitle(scene.title)
+      return scene.num ? `${scene.num}. ${title}` : title
+    },
+    [pacingScenes]
+  )
+
+  const logSceneEvent = useCallback(
+    (text: string, scene: PacingScene): void => {
+      if (!activeCurrentSession) return
+      void window.api.addSessionEvent(activeCurrentSession.id, 'note', text, {
+        sceneAnchor: scene.anchor,
+        sceneNum: scene.num ?? null,
+        sceneUi: true
+      })
+    },
+    [activeCurrentSession]
+  )
+
+  const startScene = (scene: PacingScene): void => {
+    const nextCurrent = { anchor: scene.anchor, startedSec: elapsedSec }
+    // Exact starts are useful after completion, but an unfinished scene stops
+    // being measurable when the DM explicitly moves the table elsewhere. For an
+    // already checked scene the live restart uses only the current-scene columns;
+    // its historical measured duration is not overwritten unless the DM explicitly
+    // finishes the restarted run again.
+    const nextStarts: SceneStartState = { ...sceneStartsRef.current }
+    if (!(scene.anchor in checked)) nextStarts[scene.anchor] = elapsedSec
+    for (const anchor of Object.keys(nextStarts)) {
+      if (anchor !== scene.anchor && !(anchor in checked)) delete nextStarts[anchor]
+    }
+    setSceneStarts(nextStarts)
+    setCurrentScene(nextCurrent)
+    setSuggestedNextAnchor(null)
+    if (uiStateLoaded) {
+      void saveUiSnapshot(
+        checked,
+        accumulated.current,
+        running ? startedAt.current : null,
+        nextCurrent,
+        nextStarts
+      )
+    }
+    logSceneEvent(`Scéna začala: ${sceneLabel(scene.anchor)}`, scene)
+    document.getElementById(scene.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const clearStaleCurrentScene = (): void => {
+    const nextStarts = { ...sceneStartsRef.current }
+    for (const anchor of Object.keys(nextStarts)) {
+      if (!(anchor in checked)) delete nextStarts[anchor]
+    }
+    setSceneStarts(nextStarts)
+    setCurrentScene(null)
+    if (uiStateLoaded) {
+      void saveUiSnapshot(checked, accumulated.current, running ? startedAt.current : null, null, nextStarts)
+    }
+  }
+
+  const stopCurrentScene = (): void => {
+    const current = currentSceneRef.current
+    if (!current) return
+    const scene = pacingScenes.find((s) => s.anchor === current.anchor)
+    const nextStarts = { ...sceneStartsRef.current }
+    // Incomplete scenes have no meaningful end timestamp once nothing is on
+    // the table, so all half-open measurements are discarded. Completed scenes
+    // keep their historical exact spans.
+    for (const anchor of Object.keys(nextStarts)) {
+      if (!(anchor in checked)) delete nextStarts[anchor]
+    }
+    setSceneStarts(nextStarts)
+    setCurrentScene(null)
+    setSuggestedNextAnchor(null)
+    if (uiStateLoaded) {
+      void saveUiSnapshot(
+        checked,
+        accumulated.current,
+        running ? startedAt.current : null,
+        null,
+        nextStarts
+      )
+    }
+    if (scene) logSceneEvent(`Scéna sundaná ze stolu bez dokončení: ${sceneLabel(scene.anchor)}`, scene)
+  }
+
+  const completeScene = (anchor: string): void => {
+    const scene = pacingScenes.find((s) => s.anchor === anchor)
+    const current = currentSceneRef.current
+    const next = { ...checked, [anchor]: elapsedSec }
+    const nextStarts = { ...sceneStartsRef.current }
+    // Older rows (or a crash before the first checkpoint) can have the active
+    // start only in the dedicated current-scene columns. Promote it at completion
+    // so historical per-scene duration survives clearing `current`. When a checked
+    // scene is explicitly restarted, finishing it again deliberately replaces the
+    // old measurement with the new explicit span.
+    if (current?.anchor === anchor) {
+      nextStarts[anchor] = current.startedSec
+    }
+    setSceneStarts(nextStarts)
     setChecked(next)
+
+    if (scene) {
+      logSceneEvent(`Scéna dokončena: ${sceneLabel(anchor)}`, scene)
+      // completion only *suggests* the next scene. It never destructively jumps
+      // away from another scene the DM explicitly started.
+      if (!current || current.anchor === anchor) {
+        if (current?.anchor === anchor) setCurrentScene(null)
+        setSuggestedNextAnchor(findNextSceneAnchor(pacingScenes, next, anchor))
+      }
+    }
     persistUiState(next)
+  }
+
+  const reopenScene = (anchor: string): void => {
+    const next = { ...checked }
+    delete next[anchor]
+    const nextStarts = { ...sceneStartsRef.current }
+    // Re-opening a scene invalidates its previous start; without an explicit
+    // new start, pacing falls back to completion-order inference.
+    delete nextStarts[anchor]
+    setSceneStarts(nextStarts)
+    setChecked(next)
+    if (suggestedNextAnchor === anchor) setSuggestedNextAnchor(null)
+    persistUiState(next)
+  }
+
+  const toggle = (anchor: string): void => {
+    if (anchor in checked) reopenScene(anchor)
+    else completeScene(anchor)
   }
 
   const pauseTimer = (): void => {
@@ -280,7 +491,16 @@ export function SessionPanel({
     startedAt.current = 0
     setElapsed(0)
     setRunning(false)
-    if (uiStateLoaded) void saveUiSnapshot(checked, 0, null)
+    const resetCurrent = currentSceneRef.current
+      ? { ...currentSceneRef.current, startedSec: 0 }
+      : null
+    let nextStarts = sceneStartsRef.current
+    if (resetCurrent) {
+      nextStarts = { ...sceneStartsRef.current, [resetCurrent.anchor]: 0 }
+      setSceneStarts(nextStarts)
+      setCurrentScene(resetCurrent)
+    }
+    if (uiStateLoaded) void saveUiSnapshot(checked, 0, null, resetCurrent, nextStarts)
   }
 
   const endSessionLog = async (): Promise<void> => {
@@ -295,29 +515,8 @@ export function SessionPanel({
   const mm = String(Math.floor(elapsed / 60000)).padStart(2, '0')
   const ss = String(Math.floor((elapsed % 60000) / 1000)).padStart(2, '0')
 
-  // ---- pacing: actual per-scene duration vs budget ----
-  const scenes = docMeta?.scenes ?? []
-  // actual duration of scene i = checkTime[i] - checkTime of previous checked scene (or 0)
-  const sceneActual = useMemo(() => {
-    const m = new Map<string, number>()
-    let prev = 0
-    for (const s of scenes) {
-      const t = checked[s.anchor]
-      if (t === undefined) continue
-      m.set(s.anchor, t - prev)
-      prev = t
-    }
-    return m
-  }, [scenes, checked])
-
-  const budgetChecked = scenes.reduce(
-    (sum, s) => (s.anchor in checked ? sum + (s.budgetMin ?? 0) : sum),
-    0
-  )
-  const lastCheck = Math.max(0, ...Object.values(checked))
-  const paceDiff = budgetChecked > 0 ? Math.round(budgetChecked - lastCheck / 60) : 0
-
-  const done = Object.keys(checked).length
+  // ---- pacing display aggregate (detailed computation lives in pure sessionPacing helpers) ----
+  const done = sections.filter((section) => section.anchor in checked).length
 
   // ---- debrief ----
   const [showDebrief, setShowDebrief] = useState(false)
@@ -325,16 +524,13 @@ export function SessionPanel({
   const [dbLoot, setDbLoot] = useState('')
   const [dbFeedback, setDbFeedback] = useState('')
   const [dbBusy, setDbBusy] = useState(false)
+  const [dbDiscordBusy, setDbDiscordBusy] = useState(false)
   const [dbOut, setDbOut] = useState('')
   const [dbNotice, setDbNotice] = useState('')
   const [parsedRecap, setParsedRecap] = useState<RecapDraft | null>(null)
   const [selectedCanon, setSelectedCanon] = useState<Set<number>>(new Set())
   const [selectedHooks, setSelectedHooks] = useState<Set<number>>(new Set())
 
-  const activeCurrentSession =
-    activeSession && activeSession.campaign === campaignId && activeSession.file_rel === (fileRel ?? '')
-      ? activeSession
-      : null
   const recapTarget = activeCurrentSession ?? recapSession
   const recapSessionName =
     recapTarget?.title || (fileRel ? (fileRel.split('/').pop() ?? fileRel) : recapTarget?.file_rel || '')
@@ -466,8 +662,41 @@ export function SessionPanel({
     setDbNotice(`Přidáno ${written} hooků.`)
   }
 
+  const sendRecapToDiscord = async (): Promise<void> => {
+    if (dbDiscordBusy || !dbOut.trim()) return
+    setDbDiscordBusy(true)
+    setDbNotice('')
+    try {
+      const payload = formatRecapForDiscord(recapSessionName, dbOut)
+      const res = await window.api.discordSend(payload)
+      setDbNotice(
+        res.ok
+          ? 'Hráčský recap byl odeslán na Discord.'
+          : `⚠ Discord recap neodeslán: ${res.error} Webhook nastavíš v ⚙ Nastavení.`
+      )
+    } catch (err) {
+      setDbNotice(
+        `⚠ Discord recap neodeslán: ${redactDiscordWebhookUrls(err instanceof Error ? err.message : String(err))}`
+      )
+    } finally {
+      setDbDiscordBusy(false)
+    }
+  }
+
   return (
     <div className="session-panel">
+      <SessionPreflight
+        campaignId={campaignId}
+        timerRunning={running}
+        timerHasTime={elapsedSec > 0 || running}
+        llmReady={llmReady}
+        pcs={pcs}
+        sessionTitle={recapSessionName || 'Session'}
+        onOpenSettings={onOpenSettings}
+        onStartTimer={() => {
+          if (!running) toggleTimer()
+        }}
+      />
       <div className="session-timer">
         <span className={`timer-display ${running ? 'running' : ''}`}>
           {mm}:{ss}
@@ -498,11 +727,134 @@ export function SessionPanel({
         </div>
       </div>
 
-      {budgetChecked > 0 && (
-        <div className={`pace-row ${paceDiff >= 0 ? 'ahead' : 'behind'}`}>
-          Tempo: odohráno {fmtMin(lastCheck)} za ~{budgetChecked} min cílu
-          {paceDiff !== 0 && ` (${paceDiff > 0 ? '+' : ''}${paceDiff} min)`}
+      {paceProjection.projectedTotalSec !== null && paceProjection.projectedSlipSec !== null && (
+        <div
+          className={`pace-row projection ${
+            paceProjection.state === 'behind' ? 'behind' : paceProjection.state === 'ahead' ? 'ahead' : 'neutral'
+          }`}
+          title="Projekce používá poměr skutečně odohraného času k časovým cílům dokončených scén; extrémy jsou pro stabilitu mírně omezené."
+        >
+          Odhad tempa: celkem ~{fmtMin(paceProjection.projectedTotalSec)} oproti plánu ~{fmtMin(paceProjection.totalBudgetSec)}
+          {Math.abs(paceProjection.projectedSlipSec) < 60
+            ? ' — zhruba v plánu'
+            : paceProjection.projectedSlipSec > 0
+              ? ` — zpoždění ~${Math.round(paceProjection.projectedSlipSec / 60)} min`
+              : ` — rezerva ~${Math.round(Math.abs(paceProjection.projectedSlipSec) / 60)} min`}
+          <span className="muted"> · podle {paceProjection.basisCount} dokončených scén</span>
+          {paceProjection.unbudgetedRemaining > 0 && (
+            <span className="muted"> · {paceProjection.unbudgetedRemaining} scén bez cíle není v odhadu</span>
+          )}
         </div>
+      )}
+
+      {currentScene && !currentHeading && (
+        <div className="next-scene-suggestion stale-scene">
+          <span>
+            Uložená aktuální scéna už v dokumentu není (anchor <code>{currentScene.anchor}</code>). Nic se automaticky nemění.
+          </span>
+          <button type="button" className="ghost small-btn" onClick={clearStaleCurrentScene}>
+            Zrušit aktuální scénu
+          </button>
+        </div>
+      )}
+
+      {suggestedNextHeading && !currentHeading && (
+        <div className="next-scene-suggestion">
+          <span>
+            Navazovat má <strong>{sceneLabel(suggestedNextHeading.anchor)}</strong> — bez automatického přepnutí.
+          </span>
+          <button
+            type="button"
+            className="small-btn"
+            onClick={() => {
+              const scene = pacingScenes.find((s) => s.anchor === suggestedNextHeading.anchor)
+              if (scene) startScene(scene)
+            }}
+          >
+            ▶ Začít navazující
+          </button>
+          <button type="button" className="ghost small-btn" onClick={() => setSuggestedNextAnchor(null)}>
+            Teď ne
+          </button>
+        </div>
+      )}
+
+      {currentHeading && currentScene && (
+        <section className={`now-on-table ${currentPacing?.overtime ? 'overtime' : ''}`}>
+          <div className="now-head">
+            <span className="now-kicker">⚑ Nyní na stole</span>
+            <span className="now-actions">
+              <button
+                type="button"
+                className="small-btn"
+                title={
+                  currentHeading.anchor in checked
+                    ? 'Znovu dokončit scénu a nahradit předchozí měření novým přesným časem'
+                    : 'Označit aktuální scénu jako dokončenou a navrhnout navazující scénu'
+                }
+                onClick={() => completeScene(currentHeading.anchor)}
+              >
+                ✓ {currentHeading.anchor in checked ? 'znovu dokončit' : 'dokončit'}
+              </button>
+              <button
+                type="button"
+                className="ghost small-btn"
+                title="Sundat scénu ze stolu bez označení jako hotové"
+                onClick={stopCurrentScene}
+              >
+                ■ sundat
+              </button>
+              <button
+                type="button"
+                className="ghost small-btn"
+                onClick={() =>
+                  document.getElementById(currentHeading.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }
+              >
+                ↗ dokument
+              </button>
+            </span>
+          </div>
+          <div className="now-title">{sceneLabel(currentHeading.anchor)}</div>
+          <div className="now-meta">
+            <span>⏱ {fmtMin(currentPacing?.currentElapsedSec ?? 0)}</span>
+            {currentPacing && currentPacing.budgetSec !== null && (
+              <span className={currentPacing.overtime ? 'now-over' : 'now-budget'}>
+                cíl ~{fmtMin(currentPacing.budgetSec)} ·{' '}
+                {(currentPacing.currentElapsedSec ?? 0) <= currentPacing.budgetSec
+                  ? `zbývá ~${fmtMin(currentPacing.budgetSec - (currentPacing.currentElapsedSec ?? 0))}`
+                  : `přes +${fmtMin((currentPacing.currentElapsedSec ?? 0) - currentPacing.budgetSec)}`}
+              </span>
+            )}
+            {sceneByAnchor.get(currentHeading.anchor)?.optional && <span className="now-optional">volitelné</span>}
+          </div>
+          {currentPacing?.overtime && (
+            <div className="now-warning">⚠ Scéna je výrazně přes časový cíl — zvaž zkrácení, přeskočení volitelných částí nebo přesun do příště.</div>
+          )}
+          {currentTableSummary?.monsters.length ? (
+            <div className="now-row">👹 {currentTableSummary.monsters.join(', ')}</div>
+          ) : null}
+          {currentTableSummary && currentTableSummary.references.length > 0 && (
+            <div className="now-row">
+              🗺 {currentTableSummary.references.slice(0, 4).map((ref, index) => (
+                <span key={`${ref.kind}-${ref.target}-${index}`} className="now-ref" title={ref.target}>
+                  {ref.kind === 'image' ? ' obrázek ' : ' odkaz '}
+                  {ref.label}
+                </span>
+              ))}
+              {currentTableSummary.references.length > 4 && ` +${currentTableSummary.references.length - 4}`}
+            </div>
+          )}
+          {currentTableSummary && currentTableSummary.subsections.length > 0 && (
+            <div className="now-row muted">§ {currentTableSummary.subsections.slice(0, 5).join(' · ')}</div>
+          )}
+          {currentTableSummary && currentTableSummary.readAloudCount > 0 && (
+            <div className="now-row now-readaloud" title={currentTableSummary.readAloudPreview ?? undefined}>
+              📖 read-aloud ×{currentTableSummary.readAloudCount}
+              {currentTableSummary.readAloudPreview && <span> — {currentTableSummary.readAloudPreview.slice(0, 90)}</span>}
+            </div>
+          )}
+        </section>
       )}
 
       {pcs.length > 0 && (
@@ -554,44 +906,78 @@ export function SessionPanel({
       <div className="section-checklist">
         {sections.map((h) => {
           const scene = sceneByAnchor.get(h.anchor)
+          const pacingScene = pacingScenes.find((s) => s.anchor === h.anchor)
+          const pacing = pacingByAnchor.get(h.anchor)
           const isDone = h.anchor in checked
-          const actual = sceneActual.get(h.anchor)
+          const isCurrent = pacing?.isCurrent === true
+          const actual = pacing?.actualSec
           const mons = monstersByScene.get(h.anchor)
+          const showMeta =
+            scene?.budgetMin !== undefined ||
+            actual != null ||
+            pacing?.currentElapsedSec != null ||
+            (mons?.length ?? 0) > 0
           return (
-            <div key={h.anchor} className="check-row">
-              <label className={`check-item ${isDone ? 'done' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={isDone}
-                  onChange={() => toggle(h.anchor)}
-                />
-                <span
-                  onClick={(e) => {
-                    e.preventDefault()
-                    document.getElementById(h.anchor)?.scrollIntoView({ behavior: 'smooth' })
-                  }}
-                >
-                  {h.text}
-                  {scene?.optional && <em className="opt-tag">volitelné</em>}
-                </span>
-              </label>
-              {scene && (scene.budgetMin || actual !== undefined || mons?.length) && (
+            <div key={h.anchor} className={`check-row ${isCurrent ? 'current' : ''}`}>
+              <div className="scene-line">
+                <label className={`check-item ${isDone ? 'done' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={isDone}
+                    onChange={() => toggle(h.anchor)}
+                  />
+                  <span
+                    onClick={(e) => {
+                      e.preventDefault()
+                      document.getElementById(h.anchor)?.scrollIntoView({ behavior: 'smooth' })
+                    }}
+                  >
+                    {h.text}
+                    {scene?.optional && <em className="opt-tag">volitelné</em>}
+                  </span>
+                </label>
+                {pacingScene && (
+                  isCurrent ? (
+                    <span className="current-scene-pill" title="Tato scéna je právě na stole">
+                      ● aktuální
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ghost small-btn scene-start"
+                      title={isDone ? 'Znovu začít tuto scénu od aktuálního času' : 'Označit jako aktuální scénu'}
+                      onClick={() => startScene(pacingScene)}
+                    >
+                      {isDone ? '↻ znovu' : '▶ začít'}
+                    </button>
+                  )
+                )}
+              </div>
+              {showMeta ? (
                 <div className="scene-meta">
-                  {scene.budgetMin !== undefined && (
+                  {scene?.budgetMin !== undefined && (
                     <span className="scene-budget">~{scene.budgetMin} min</span>
                   )}
-                  {isDone && actual !== undefined && (
+                  {isCurrent && pacing?.currentElapsedSec !== null && pacing?.currentElapsedSec !== undefined && (
+                    <span className={`scene-actual ${pacing.overtime ? 'over' : 'ok'}`}>
+                      aktuálně {fmtMin(pacing.currentElapsedSec)}
+                    </span>
+                  )}
+                  {isDone && actual !== null && actual !== undefined && (
                     <span
-                      className={`scene-actual ${
-                        scene.budgetMin && actual > scene.budgetMin * 60 * 1.15 ? 'over' : 'ok'
-                      }`}
+                      className={`scene-actual ${pacing?.overtime ? 'over' : 'ok'}`}
+                      title={
+                        sceneStarts[h.anchor] !== undefined
+                          ? 'Přesné měření od explicitního zahájení scény'
+                          : 'Odhadnutá délka z pořadí dokončení starších záznamů'
+                      }
                     >
                       → {fmtMin(actual)}
                     </span>
                   )}
                   {mons && <span className="scene-mons">👹 {mons.join(', ')}</span>}
                 </div>
-              )}
+              ) : null}
             </div>
           )
         })}
@@ -797,6 +1183,13 @@ export function SessionPanel({
                     }}
                   >
                     💬 Discord formát
+                  </button>
+                  <button
+                    title="Ručně pošle bezspoilerový recap přes uložený Discord webhook; nikdy se neposílá automaticky"
+                    disabled={dbDiscordBusy}
+                    onClick={() => void sendRecapToDiscord()}
+                  >
+                    {dbDiscordBusy ? '…' : '📨 Poslat recap na Discord'}
                   </button>
                   <button
                     className="ghost"

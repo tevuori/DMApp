@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isDiscordWebhookUrl, redactDiscordWebhookUrls } from '../../../shared/discordWebhook'
 
 interface Props {
   onClose: () => void
@@ -26,6 +27,8 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [experimentActions, setExperimentActions] = useState(false)
   const [tickBaseUrl, setTickBaseUrl] = useState('')
   const [tickApiKey, setTickApiKey] = useState('')
+  const [discordWebhook, setDiscordWebhook] = useState('')
+  const [discordWebhookSet, setDiscordWebhookSet] = useState(false)
   const [health, setHealth] = useState<{ label: string; ok: boolean; detail: string }[] | null>(null)
   const [status, setStatus] = useState('')
 
@@ -50,10 +53,18 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setExperimentActions(s.assistant?.experimentActions ?? false)
       setTickBaseUrl(s.assistant?.tickBaseUrl ?? '')
       setTickApiKey(s.assistant?.tickApiKey ?? '')
+      // settings:get deliberately returns an empty webhookUrl; only presence metadata crosses IPC
+      setDiscordWebhook('')
+      setDiscordWebhookSet(!!s.discord?.webhookConfigured)
     })
   }, [])
 
   const save = async (): Promise<void> => {
+    const webhookInput = discordWebhook.trim()
+    if (webhookInput && !isDiscordWebhookUrl(webhookInput)) {
+      setStatus('Webhook URL nemá tvar https://discord.com/api/webhooks/… — nastavení nebylo uloženo.')
+      return
+    }
     const cur = await window.api.getSettings()
     await window.api.saveSettings({
       workspaceRoot,
@@ -61,9 +72,11 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       aiSafety: { autoApprove, dryRun, snapshotKeep },
       generation: cur.generation,
       dungeonRevealer: cur.dungeonRevealer,
+      discord: { webhookUrl: webhookInput },
       assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel, experimentActions, tickBaseUrl, tickApiKey },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
+    window.dispatchEvent(new CustomEvent('dmapp:settings-saved'))
     setStatus('Uloženo.')
     onSaved()
     setTimeout(onClose, 400)
@@ -81,6 +94,40 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
     } catch (err) {
       setStatus(`Test selhal: ${err}`)
     }
+  }
+
+  const testDiscordWebhook = async (): Promise<void> => {
+    const explicit = discordWebhook.trim()
+    if (!explicit && !discordWebhookSet) {
+      setStatus('Discord webhook zatím není nastavený — vlož URL, nebo nic netestuj.')
+      return
+    }
+    if (explicit && !isDiscordWebhookUrl(explicit)) {
+      setStatus('Webhook URL nemá tvar https://discord.com/api/webhooks/… — test se neposlal.')
+      return
+    }
+    setStatus('Testuji Discord webhook…')
+    try {
+      const res = await window.api.discordTest(explicit || undefined)
+      setStatus(res.ok ? 'Testovací Discord zpráva byla odeslána.' : `Discord webhook chyba: ${res.error}`)
+    } catch (err) {
+      setStatus(`Test Discord webhooku selhal: ${redactDiscordWebhookUrls(err instanceof Error ? err.message : String(err))}`)
+    }
+  }
+
+  const clearDiscordWebhookNow = async (): Promise<void> => {
+    if (!confirm('Opravdu vymazat uložený Discord webhook?')) return
+    const cur = await window.api.getSettings()
+    await window.api.saveSettings({
+      ...cur,
+      discord: { webhookUrl: '' },
+      clearDiscordWebhook: true
+    })
+    window.dispatchEvent(new CustomEvent('dmapp:settings-saved'))
+    setDiscordWebhook('')
+    setDiscordWebhookSet(false)
+    setStatus('Discord webhook byl vymazán.')
+    onSaved()
   }
 
   const runHealth = async (): Promise<void> => {
@@ -137,6 +184,35 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
               placeholder="sk-…"
             />
           </label>
+        </fieldset>
+        <fieldset>
+          <legend>Discord webhook</legend>
+          <label className="field">
+            <span>Webhook URL {discordWebhookSet && '(uložená — nech prázdné pro zachování)'}</span>
+            <input
+              type="password"
+              value={discordWebhook}
+              onChange={(e) => setDiscordWebhook(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/…"
+              autoComplete="off"
+            />
+          </label>
+          <p className="muted small">
+            URL obsahuje tajný token. DMApp ji posílá jen na Discord a nepropisuje ji do logů ani LLM promptů.
+          </p>
+          <div className="settings-row-actions">
+            <button type="button" className="ghost" onClick={() => void testDiscordWebhook()}>
+              Otestovat webhook
+            </button>
+            <button
+              type="button"
+              className="ghost danger-text"
+              disabled={!discordWebhookSet && !discordWebhook.trim()}
+              onClick={() => void clearDiscordWebhookNow()}
+            >
+              Vymazat webhook
+            </button>
+          </div>
         </fieldset>
         <fieldset>
           <legend>AI ucho (transcript)</legend>

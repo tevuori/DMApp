@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import type { AppSettings } from '../shared/types'
 
@@ -24,6 +24,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     baseUrl: 'https://dnd.tevuori.eu',
     passwordFile: '/home/tevuori/Documents/DnD/dmpass.txt'
   },
+  discord: {
+    webhookUrl: ''
+  },
   assistant: {
     pythonPath: `${process.env.HOME ?? ''}/.config/dmapp/assistant-venv/bin/python`,
     modelDir: `${process.env.HOME ?? ''}/.config/dmapp/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`,
@@ -39,6 +42,28 @@ export const DEFAULT_SETTINGS: AppSettings = {
     experimentActions: false,
     tickBaseUrl: '',
     tickApiKey: ''
+  }
+}
+
+export type MaskedSettingsSnapshot = Omit<AppSettings, 'llm' | 'discord'> & {
+  llm: AppSettings['llm'] & { apiKeySet: boolean }
+  discord: AppSettings['discord'] & { webhookConfigured: boolean }
+}
+
+/**
+ * Settings copy safe to cross into the renderer. Secrets stay in main; only
+ * presence booleans are exposed so generic UI saves cannot accidentally echo
+ * them into renderer logs or LLM prompts.
+ */
+export function maskSettingsForRenderer(settings: AppSettings): MaskedSettingsSnapshot {
+  return {
+    ...settings,
+    llm: { ...settings.llm, apiKey: '', apiKeySet: settings.llm.apiKey.length > 0 },
+    discord: {
+      ...settings.discord,
+      webhookUrl: '',
+      webhookConfigured: settings.discord.webhookUrl.trim().length > 0
+    }
   }
 }
 
@@ -60,6 +85,7 @@ export function getSettings(): AppSettings {
       aiSafety: { ...DEFAULT_SETTINGS.aiSafety, ...(parsed.aiSafety ?? {}) },
       generation: { ...DEFAULT_SETTINGS.generation, ...(parsed.generation ?? {}) },
       dungeonRevealer: { ...DEFAULT_SETTINGS.dungeonRevealer, ...(parsed.dungeonRevealer ?? {}) },
+      discord: { ...DEFAULT_SETTINGS.discord, ...(parsed.discord ?? {}) },
       assistant: { ...DEFAULT_SETTINGS.assistant, ...(parsed.assistant ?? {}) }
     }
   } catch {
@@ -69,6 +95,7 @@ export function getSettings(): AppSettings {
       aiSafety: { ...DEFAULT_SETTINGS.aiSafety },
       generation: { ...DEFAULT_SETTINGS.generation },
       dungeonRevealer: { ...DEFAULT_SETTINGS.dungeonRevealer },
+      discord: { ...DEFAULT_SETTINGS.discord },
       assistant: { ...DEFAULT_SETTINGS.assistant }
     }
   }
@@ -79,5 +106,12 @@ export function saveSettings(next: AppSettings): void {
   const dir = app.getPath('userData')
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
   cache = next
-  writeFileSync(settingsPath(), JSON.stringify(next, null, 2), 'utf-8')
+  const path = settingsPath()
+  writeFileSync(path, JSON.stringify(next, null, 2), 'utf-8')
+  try {
+    // settings.json contains the LLM key and Discord webhook token
+    chmodSync(path, 0o600)
+  } catch {
+    /* filesystems without POSIX modes still get the same functional settings file */
+  }
 }

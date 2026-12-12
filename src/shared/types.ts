@@ -100,13 +100,26 @@ export interface DungeonRevealerSettings {
   passwordFile: string
 }
 
+export interface DiscordSettings {
+  /** full webhook URL lives only in the main-process settings file; renderer gets a masked/empty copy */
+  webhookUrl: string
+}
+
 export interface AppSettings {
   workspaceRoot: string
   llm: LlmSettings
   aiSafety: AiSafetySettings
   generation: GenerationSettings
   dungeonRevealer: DungeonRevealerSettings
+  discord: DiscordSettings
   assistant: AssistantSettings
+}
+
+/** IPC payload for settings:save. Empty secrets mean "keep the stored value";
+ * explicit clear flags are needed for destructive removal. */
+export type SettingsSavePayload = AppSettings & {
+  apiKey?: string
+  clearDiscordWebhook?: boolean
 }
 
 export type AiWriteOpStatus = 'applied' | 'dry-run' | 'rejected' | 'rolled-back'
@@ -397,16 +410,22 @@ export interface SessionRun {
   ended_at: string | null
 }
 
-/** Persistent UI state of a session document (checklist + timer). */
+/** Persistent UI state of a session document (checklist + timer + current scene anchor). */
 export interface SessionUiState {
   campaign: string
   fileRel: string
-  /** JSON object mapping section anchor → elapsed seconds when checked */
+  /** legacy anchor→seconds object, or v2 envelope with optional exact sceneStarts; older formats stay readable */
   checklistJson: string
   /** accumulated timer milliseconds, excluding an active running segment */
   elapsedMs: number
   /** epoch milliseconds when the running segment started; null when paused */
   runningSinceMs: number | null
+  /** h2 anchor of the scene currently on the table; null when no scene is active */
+  currentSceneAnchor: string | null
+  /** session-timer second when the current scene started; null without an active scene */
+  currentSceneStartedSec: number | null
+  /** JSON object mapping scene anchor → explicit start second; incomplete half-open starts are cleared when the scene leaves the table */
+  sceneStartsJson: string
   updatedAt: string
 }
 
