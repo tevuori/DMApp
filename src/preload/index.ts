@@ -30,7 +30,9 @@ import type {
   AssistantHintCreatedEvent,
   ContinuousState,
   TranscriptCorrection,
-  AssistantHealthItem
+  AssistantHealthItem,
+  RulesIndexStatus,
+  RulesSearchResult
 } from '../shared/types'
 import type {
   DrConnectionStatus,
@@ -106,6 +108,10 @@ const api = {
   searchLore: (campaign: string, query: string) =>
     ipcRenderer.invoke('lore:search', campaign, query),
   refreshLoreIndex: (campaign: string) => ipcRenderer.invoke('lore:refresh', campaign),
+  searchRules: (campaign: string, query: string, limit?: number): Promise<RulesSearchResult> =>
+    ipcRenderer.invoke('rules:search', campaign, query, limit),
+  rulesIndexStatus: (campaign: string): Promise<RulesIndexStatus> =>
+    ipcRenderer.invoke('rules:status', campaign),
   listEntities: (campaign: string) => ipcRenderer.invoke('entity:list', campaign),
   upsertEntity: (e: Omit<DbEntity, 'id'>) => ipcRenderer.invoke('entity:upsert', e),
   updateEntity: (

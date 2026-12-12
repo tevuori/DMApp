@@ -334,6 +334,40 @@ export function getDb(): Database.Database {
       campaign UNINDEXED,
       tokenize = 'unicode61 remove_diacritics 2'
     );
+    CREATE TABLE IF NOT EXISTS rules_doc (
+      rel TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK(kind IN ('markdown','pdf')),
+      owner_campaign TEXT NOT NULL,
+      rule_like INTEGER NOT NULL DEFAULT 0,
+      mtime INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ok',
+      error TEXT DEFAULT '',
+      format_version INTEGER NOT NULL DEFAULT 0,
+      indexed_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS rules_doc_kind_status_idx ON rules_doc(kind, status);
+    CREATE VIRTUAL TABLE IF NOT EXISTS rules_fts USING fts5(
+      text,
+      heading,
+      file UNINDEXED,
+      line_start UNINDEXED,
+      line_end UNINDEXED,
+      page UNINDEXED,
+      kind UNINDEXED,
+      owner_campaign UNINDEXED,
+      rule_like UNINDEXED,
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TABLE IF NOT EXISTS rules_pdf_cache (
+      rel TEXT PRIMARY KEY,
+      mtime INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      pages INTEGER NOT NULL DEFAULT 0,
+      converter_version TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS session_ui_state (
       campaign TEXT NOT NULL,
       file_rel TEXT NOT NULL,
@@ -410,6 +444,12 @@ export function getDb(): Database.Database {
   const aiOpColumns = db.prepare('PRAGMA table_info(ai_write_op)').all() as { name: string }[]
   if (!aiOpColumns.some((c) => c.name === 'snapshots_expired')) {
     db.exec('ALTER TABLE ai_write_op ADD COLUMN snapshots_expired INTEGER DEFAULT 0')
+  }
+  // rules_doc.format_version invalidates indexed chunks when extraction or
+  // chunking semantics change, independently of file mtime/size.
+  const rulesDocColumns = db.prepare('PRAGMA table_info(rules_doc)').all() as { name: string }[]
+  if (!rulesDocColumns.some((c) => c.name === 'format_version')) {
+    db.exec('ALTER TABLE rules_doc ADD COLUMN format_version INTEGER NOT NULL DEFAULT 0')
   }
   return db
 }

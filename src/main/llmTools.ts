@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { resolveInWorkspace } from './campaigns'
 import { searchLoreFts } from './loreIndex'
+import { formatRulesSearchForLlm, searchRulesReference } from './rulesIndex'
 import { insertAfterHeading } from './sections'
 import { fetchMonster, monsterToMarkdown, searchMonsterIndex, slugFromInput } from './aidedd'
 import { generateGeminiAsset, resolveCampaignAsset, type GeneratableAssetKind } from './geminiAssets'
@@ -137,10 +138,26 @@ export const TOOLS = [
     function: {
       name: 'search_lore',
       description:
-        'Full-text vyhledávání přes FTS index všech markdown dokumentů kampaně (diakritika-insensitive) — lore, NPC zmínky, dřívější fakta. Vrací relevantní řádky s kontextem (file:line + heading), ne celé dokumenty.',
+        'Full-text vyhledávání přes FTS index všech markdown dokumentů kampaně (diakritika-insensitive) — lore, NPC zmínky, dřívější fakta. Vrací relevantní řádky s kontextem (file:line + heading), ne celé dokumenty. Pro pravidla/reference použij search_rules.',
       parameters: {
         type: 'object',
         properties: { query: { type: 'string' } },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_rules',
+      description:
+        'Vyhledá krátké citovatelné pasáže v dedikovaném pravidlovém/reference indexu: homebrew a poznámky aktuální kampaně, root/cross-campaign rules dokumenty (dm-pravidla/pravidla/rules/PHB/DMG) a PDF včetně character sheetů. Markdown je chunkovaný podle sekcí, PDF má stránkové citace. Používej pro mechaniky D&D 5e/2024, domácí pravidla, staty/checky/kouzla a obsah PDF; pro světské lore použij search_lore.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'stručný dotaz nebo klíčová pravidlová hesla' },
+          limit: { type: 'number', description: 'maximálně 12 chunků, default 8' }
+        },
         required: ['query']
       }
     }
@@ -539,6 +556,16 @@ export async function execTool(
         .slice(0, 20)
         .map((h) => `${h.file}:${h.line}${h.heading ? ` [${h.heading}]` : ''} ${h.text}`)
         .join('\n')
+    }
+
+    case 'search_rules': {
+      if (!ctx.campaignId) return 'Není vybraná kampaň.'
+      const query = str('query')
+      if (!query) return 'Prázdný dotaz.'
+      const limit = Math.max(1, Math.min(Math.floor(Number(args.limit)) || 8, 12))
+      const result = await searchRulesReference(ctx.campaignId, query, limit)
+      actions.push(`📏 pravidla "${query}" → ${result.hits.length} chunků`)
+      return formatRulesSearchForLlm(result, query)
     }
 
     case 'roll_dice': {
