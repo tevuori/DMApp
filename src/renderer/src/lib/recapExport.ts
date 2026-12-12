@@ -1,3 +1,5 @@
+import { redactDiscordWebhookUrls } from '../../../shared/discordWebhook'
+
 /**
  * Player-safe recap export helpers. The source recap is usually generated from
  * the live log, so this is deliberately conservative: DM-only sections,
@@ -124,7 +126,7 @@ function recapBodyOnly(markdown: string): string {
 export function playerRecapMarkdown(title: string, recapMarkdown: string): string {
   const body = stripSpoilers(recapBodyOnly(recapMarkdown))
   const safeTitle = title.trim() || 'Session recap'
-  return tidyMarkdown(`# Recap pro hráče — ${safeTitle}\n\n${body || '_Bez poznámek._'}`)
+  return tidyMarkdown(redactDiscordWebhookUrls(`# Recap pro hráče — ${safeTitle}\n\n${body || '_Bez poznámek._'}`))
 }
 
 /**
@@ -143,7 +145,7 @@ export function formatRecapForDiscord(title: string, recapMarkdown: string, limi
     }
     lines.push(line.replace(/^[-*]\s+/, '• '))
   }
-  const full = tidyMarkdown(lines.join('\n'))
+  const full = tidyMarkdown(redactDiscordWebhookUrls(lines.join('\n')))
   if (full.length <= limit) return full
   const suffix = '\n… _(zkráceno pro Discord)_'
   return `${full.slice(0, Math.max(0, limit - suffix.length)).replace(/[\s([{-]+$/, '')}${suffix}`
