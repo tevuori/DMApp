@@ -113,6 +113,37 @@ import type {
   AssistantHintStatus
 } from '../shared/types'
 import { buildContradictionUserPrompt, parseContradictionResponse } from '../shared/canonWorkflow'
+import {
+  drApplyFogRectangle,
+  drGetActiveMap,
+  drGetMap,
+  drGetStatus,
+  drListMaps,
+  drMoveToken,
+  drPing,
+  drPingToken,
+  drSendLiveFog,
+  drSetActiveMap,
+  drSetUniformFog,
+  drUpdateToken,
+  drUploadAndShareImage
+} from './drLive'
+import type {
+  DrFogMode,
+  DrFogRectInput,
+  DrIpcResult,
+  DrMoveUnits,
+  DrShareImageRequest,
+  DrTokenPatch
+} from '../shared/dr'
+
+async function drIpc<T>(work: () => Promise<T>): Promise<DrIpcResult<T>> {
+  try {
+    return { ok: true, data: await work() }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
 
 const watchers = new Map<string, FSWatcher>()
 
@@ -682,6 +713,31 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   // --- local audio scan ---
   ipcMain.handle('audio:list', (_e, campaign: string) => scanAudio(campaign))
+
+  // --- Dungeon Revealer live cockpit ---
+  // All remote mutations are explicit user actions from DrPanel. This block
+  // intentionally exposes no map/token/image deletion endpoint at all.
+  ipcMain.handle('dr:status', () => drIpc(() => drGetStatus()))
+  ipcMain.handle('dr:listMaps', () => drIpc(() => drListMaps()))
+  ipcMain.handle('dr:getMap', (_e, mapId: string) => drIpc(() => drGetMap(mapId)))
+  ipcMain.handle('dr:getActiveMap', () => drIpc(() => drGetActiveMap()))
+  ipcMain.handle('dr:setActiveMap', (_e, mapId: string | null) => drIpc(() => drSetActiveMap(mapId)))
+  ipcMain.handle('dr:updateToken', (_e, mapId: string, tokenId: string, patch: DrTokenPatch) =>
+    drIpc(() => drUpdateToken(mapId, tokenId, patch))
+  )
+  ipcMain.handle('dr:moveToken', (_e, mapId: string, tokenId: string, dx: number, dy: number, units: DrMoveUnits) =>
+    drIpc(() => drMoveToken(mapId, tokenId, dx, dy, units))
+  )
+  ipcMain.handle('dr:ping', (_e, mapId: string, x: number, y: number) => drIpc(() => drPing(mapId, x, y)))
+  ipcMain.handle('dr:pingToken', (_e, mapId: string, tokenId: string) => drIpc(() => drPingToken(mapId, tokenId)))
+  ipcMain.handle('dr:fogUniform', (_e, mapId: string, mode: DrFogMode) => drIpc(() => drSetUniformFog(mapId, mode)))
+  ipcMain.handle('dr:fogSend', (_e, mapId: string) => drIpc(() => drSendLiveFog(mapId)))
+  ipcMain.handle('dr:fogRect', (_e, mapId: string, rect: DrFogRectInput, mode: DrFogMode) =>
+    drIpc(() => drApplyFogRectangle(mapId, rect, mode))
+  )
+  ipcMain.handle('dr:uploadShareImage', (_e, request: DrShareImageRequest) =>
+    drIpc(() => drUploadAndShareImage(request))
+  )
 
   // --- AI assistant (continuous STT sidecar) ---
   initAssistantEvents(getWindow)
