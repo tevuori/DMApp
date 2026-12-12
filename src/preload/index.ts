@@ -33,6 +33,19 @@ import type {
 ,
   TranscriptCorrection,
   AssistantHealthItem} from '../shared/types'
+import type {
+  DrConnectionStatus,
+  DrFogMode,
+  DrFogOperationResult,
+  DrFogRectInput,
+  DrIpcResult,
+  DrMapDetail,
+  DrMapSummary,
+  DrMoveUnits,
+  DrShareImageRequest,
+  DrShareImageResult,
+  DrTokenPatch
+} from '../shared/dr'
 
 const api = {
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
@@ -232,6 +245,34 @@ const api = {
   ) => ipcRenderer.invoke('diceMacros:update', id, fields),
   deleteDiceMacro: (id: number) => ipcRenderer.invoke('diceMacros:delete', id),
   listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign),
+  // --- Dungeon Revealer live cockpit ---
+  drStatus: (): Promise<DrIpcResult<DrConnectionStatus>> => ipcRenderer.invoke('dr:status'),
+  drListMaps: (): Promise<DrIpcResult<DrMapSummary[]>> => ipcRenderer.invoke('dr:listMaps'),
+  drGetMap: (mapId: string): Promise<DrIpcResult<DrMapDetail>> => ipcRenderer.invoke('dr:getMap', mapId),
+  drGetActiveMap: (): Promise<DrIpcResult<DrMapDetail | null>> => ipcRenderer.invoke('dr:getActiveMap'),
+  drSetActiveMap: (mapId: string | null): Promise<DrIpcResult<{ activeMapId: string | null }>> =>
+    ipcRenderer.invoke('dr:setActiveMap', mapId),
+  drUpdateToken: (mapId: string, tokenId: string, patch: DrTokenPatch): Promise<DrIpcResult<DrMapDetail>> =>
+    ipcRenderer.invoke('dr:updateToken', mapId, tokenId, patch),
+  drMoveToken: (
+    mapId: string,
+    tokenId: string,
+    dx: number,
+    dy: number,
+    units: DrMoveUnits
+  ): Promise<DrIpcResult<DrMapDetail>> => ipcRenderer.invoke('dr:moveToken', mapId, tokenId, dx, dy, units),
+  drPing: (mapId: string, x: number, y: number): Promise<DrIpcResult<boolean>> =>
+    ipcRenderer.invoke('dr:ping', mapId, x, y),
+  drPingToken: (mapId: string, tokenId: string): Promise<DrIpcResult<boolean>> =>
+    ipcRenderer.invoke('dr:pingToken', mapId, tokenId),
+  drFogUniform: (mapId: string, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>> =>
+    ipcRenderer.invoke('dr:fogUniform', mapId, mode),
+  drFogSend: (mapId: string): Promise<DrIpcResult<DrFogOperationResult>> =>
+    ipcRenderer.invoke('dr:fogSend', mapId),
+  drFogRect: (mapId: string, rect: DrFogRectInput, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>> =>
+    ipcRenderer.invoke('dr:fogRect', mapId, rect, mode),
+  drUploadShareImage: (request: DrShareImageRequest): Promise<DrIpcResult<DrShareImageResult>> =>
+    ipcRenderer.invoke('dr:uploadShareImage', request),
   // --- AI assistant (continuous STT) ---
   assistantStart: (campaignId: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('assistant:start', campaignId),

@@ -47,6 +47,19 @@ import type {
   TranscriptCorrection,
   AssistantHealthItem
 } from '../shared/types'
+import type {
+  DrConnectionStatus,
+  DrFogMode,
+  DrFogOperationResult,
+  DrFogRectInput,
+  DrIpcResult,
+  DrMapDetail,
+  DrMapSummary,
+  DrMoveUnits,
+  DrShareImageRequest,
+  DrShareImageResult,
+  DrTokenPatch
+} from '../shared/dr'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
 
@@ -217,6 +230,25 @@ export interface DmApi {
   ): Promise<boolean>
   deleteDiceMacro(id: number): Promise<boolean>
   listAudio(campaign: string): Promise<AudioFile[]>
+  drStatus(): Promise<DrIpcResult<DrConnectionStatus>>
+  drListMaps(): Promise<DrIpcResult<DrMapSummary[]>>
+  drGetMap(mapId: string): Promise<DrIpcResult<DrMapDetail>>
+  drGetActiveMap(): Promise<DrIpcResult<DrMapDetail | null>>
+  drSetActiveMap(mapId: string | null): Promise<DrIpcResult<{ activeMapId: string | null }>>
+  drUpdateToken(mapId: string, tokenId: string, patch: DrTokenPatch): Promise<DrIpcResult<DrMapDetail>>
+  drMoveToken(
+    mapId: string,
+    tokenId: string,
+    dx: number,
+    dy: number,
+    units: DrMoveUnits
+  ): Promise<DrIpcResult<DrMapDetail>>
+  drPing(mapId: string, x: number, y: number): Promise<DrIpcResult<boolean>>
+  drPingToken(mapId: string, tokenId: string): Promise<DrIpcResult<boolean>>
+  drFogUniform(mapId: string, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>>
+  drFogSend(mapId: string): Promise<DrIpcResult<DrFogOperationResult>>
+  drFogRect(mapId: string, rect: DrFogRectInput, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>>
+  drUploadShareImage(request: DrShareImageRequest): Promise<DrIpcResult<DrShareImageResult>>
   assistantStart(campaignId: string): Promise<{ ok: boolean; error?: string }>
   assistantStop(): Promise<boolean>
   assistantStatus(): Promise<AssistantStatus>

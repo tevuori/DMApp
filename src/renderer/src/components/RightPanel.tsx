@@ -14,8 +14,9 @@ import { PartyPanel } from './PartyPanel'
 import { EncounterPanel } from './EncounterPanel'
 import { AudioPanel } from './AudioPanel'
 import { AssistantPanel } from './AssistantPanel'
+import { DrPanel } from './DrPanel'
 
-export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat' | 'assistant'
+export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'dr' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat' | 'assistant'
 
 type TabGroupId = 'table' | 'characters' | 'campaign' | 'media'
 
@@ -29,6 +30,7 @@ const TAB_DEFS: Record<RightTab, TabDef> = {
   combat: { label: 'Boj', description: 'iniciativa, HP a akce' },
   encounter: { label: 'Obtížnost', description: 'obtížnost a varianty encounterů' },
   dice: { label: 'Kostky', description: 'hody, makra a historie' },
+  dr: { label: 'DR mapy', description: 'Dungeon Revealer mapy, tokeny, fog a handouty' },
   monster: { label: 'Monstra', description: 'statblocky a import monster' },
   npc: { label: 'NPC', description: 'postavy, vztahy a poznámky' },
   party: { label: 'Družina', description: 'hráčské postavy, HP a inventář' },
@@ -42,7 +44,7 @@ const TAB_DEFS: Record<RightTab, TabDef> = {
 }
 
 const TAB_GROUPS: { id: TabGroupId; label: string; tabs: RightTab[] }[] = [
-  { id: 'table', label: 'Stůl', tabs: ['session', 'combat', 'encounter', 'dice', 'assistant'] },
+  { id: 'table', label: 'Stůl', tabs: ['session', 'combat', 'encounter', 'dice', 'dr', 'assistant'] },
   { id: 'characters', label: 'Postavy', tabs: ['party', 'npc', 'monster'] },
   { id: 'campaign', label: 'Kampaň', tabs: ['entity', 'canon', 'loot'] },
   { id: 'media', label: 'Média/AI', tabs: ['assets', 'audio', 'chat'] }
@@ -168,6 +170,7 @@ export function RightPanel(props: Props): React.JSX.Element {
         {tab === 'dice' && (
           <DicePanel campaignId={props.campaignId} rolls={props.rolls} onRoll={props.onRoll} onClear={props.onClearRolls} />
         )}
+        {tab === 'dr' && <DrPanel campaignId={props.campaignId} docContent={props.docContent} />}
         {tab === 'monster' && (
           <MonsterPanel
             currentFileRel={props.fileRel}
