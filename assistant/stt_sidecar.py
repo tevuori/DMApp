@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections import deque
 import time
 from datetime import datetime, timezone
 
@@ -42,8 +43,24 @@ MAX_SEGMENT_S = 14.0      # force-close so latency stays bounded
 PAD_S = 0.25              # audio kept around detected boundaries
 
 
+DEBUG_LOG = os.path.expanduser("~/.config/dmapp/stt-sidecar.log")
+
+
 def log_err(msg: str) -> None:
-    print(f"[sidecar] {msg}", file=sys.stderr, flush=True)
+    line = f"[sidecar] {msg}"
+    print(line, file=sys.stderr, flush=True)
+    try:
+        os.makedirs(os.path.dirname(DEBUG_LOG), exist_ok=True)
+        with open(DEBUG_LOG, "a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%H:%M:%S ") + line + "\n")
+        # keep the log bounded — truncate when it grows past ~1 MB
+        if os.path.getsize(DEBUG_LOG) > 1_000_000:
+            with open(DEBUG_LOG, "r", encoding="utf-8") as fh:
+                tail = fh.read()[-500_000:]
+            with open(DEBUG_LOG, "w", encoding="utf-8") as fh:
+                fh.write(tail)
+    except Exception:
+        pass
 
 
 def emit(obj: dict) -> None:
@@ -255,11 +272,12 @@ def capture_thread(
                     np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
                 )
                 if health is not None:
-                    health["windows"] = health.get("windows", 0) + 1
                     peak = float(np.abs(samples).max()) if len(samples) else 0.0
-                    health["railed"] = health.get("railed", 0) + (1 if peak >= 0.98 else 0)
-                    health["zeros"] = health.get("zeros", 0) + (1 if peak == 0.0 else 0)
-                    health["dc_sum"] = health.get("dc_sum", 0.0) + float(samples.mean())
+                    # sliding window (~64 s at 32 ms per window) — startup
+                    # transients age out instead of poisoning lifetime ratios
+                    health.append((1 if peak >= 0.98 else 0,
+                                   1 if peak == 0.0 else 0,
+                                   float(samples.mean())))
                 try:
                     speech = vad.is_speech(samples.tolist())
                 except Exception as exc:  # vad failure must not kill capture
@@ -361,7 +379,22 @@ def main() -> int:
     inq: queue.Queue = queue.Queue(maxsize=32)
     stop = threading.Event()
     clock0 = time.monotonic()
-    health = {src: {} for src in active}
+    # repair the capture path BEFORE opening any stream: pipewire latches the
+    # codec routing when the device resumes, so racing the fix from a parallel
+    # thread is nondeterministic — the very race that made manual tests pass
+    # while real-world capture stayed broken
+    if "mic" in active:
+        fix_broken_mic_mux()
+        try:
+            subprocess.run(
+                ["pactl", "set-source-mute", active["mic"], "0"],
+                capture_output=True, timeout=5,
+            )
+        except Exception:
+            pass
+        time.sleep(0.4)  # let pipewire settle the control writes before attach
+
+    health = {src: deque(maxlen=2000) for src in active}
     threads = []
     for src, dev in active.items():
         vads[src] = sherpa_onnx.VadModel.create(vad_cfg)
@@ -381,31 +414,47 @@ def main() -> int:
     def health_watchdog() -> None:
         # detect the two failure modes that silently destroyed past sessions:
         # constant rail/saturation (floating unconnected input) and pure zeros
-        # (muted source). warn once per sidecar run via a warn source event.
-        time.sleep(12)  # let capture settle first
+        # (muted source). zeros are only meaningful for the mic — a monitor
+        # source legitimately delivers digital silence when nothing is playing.
+        # ratios come from a sliding ~64 s window so startup transients age out.
+        time.sleep(20)  # let capture + the mux heal settle first
         warned = set()
         strikes = {}
+        ticks = 0
         while not stop.is_set():
+            ticks += 1
             for src, h in health.items():
-                n = h.get("windows", 0)
-                if n < 100 or src in warned:
+                snap = list(h)
+                n = len(snap)
+                if n < 900:  # need at least ~29 s of audio in the window
                     continue
-                zero_frac = h.get("zeros", 0) / n
-                rail_frac = h.get("railed", 0) / n
-                dc = abs(h.get("dc_sum", 0.0) / n)
-                bad = zero_frac > 0.95 or (rail_frac > 0.5 and dc > 0.03)
-                # require sustained badness — the first seconds of capture can be
-                # noisy while the mux heal is still winning its race
+                rail_frac = sum(w[0] for w in snap) / n
+                zero_frac = sum(w[1] for w in snap) / n
+                dc = abs(sum(w[2] for w in snap) / n)
+                if ticks % 3 == 0:  # debug snapshot every ~15 s into the file log
+                    log_err(f"health {src}: windows={n} rail={rail_frac:.2f} "
+                            f"zero={zero_frac:.2f} dc={dc:.4f}")
+                railed_bad = rail_frac > 0.5 and dc > 0.03
+                zero_bad = src == "mic" and zero_frac > 0.95
+                bad = railed_bad or zero_bad
+                if not bad:
+                    strikes[src] = 0
+                    if src in warned:
+                        # input recovered — clear so a later relapse warns again
+                        warned.discard(src)
+                        emit({"type": "source", "source": src, "state": "up", "warn": ""})
+                    continue
                 strikes[src] = (strikes.get(src, 0) + 1) if bad else 0
-                if strikes[src] < 3:
+                if strikes[src] < 3 or src in warned:
                     continue
                 warned.add(src)
-                if zero_frac > 0.95:
+                detail = f"rail={rail_frac:.0%} zero={zero_frac:.0%} dc={dc:.3f}"
+                if zero_bad and not railed_bad:
                     emit({"type": "source", "source": src, "state": "up",
-                          "warn": "vstup je ztlumený nebo mrtvý — samé nuly; zkontroluj mute zdroje"})
+                          "warn": f"vstup je ztlumený nebo mrtvý — samé nuly ({detail})"})
                 else:
                     emit({"type": "source", "source": src, "state": "up",
-                          "warn": "vstup vrací saturovaný šum — pravděpodobně špatný capture zdroj v ALSA mixeru"})
+                          "warn": f"vstup vrací saturovaný šum — pravděpodobně špatný capture zdroj ({detail})"})
             time.sleep(5)
 
     threading.Thread(target=health_watchdog, daemon=True).start()
