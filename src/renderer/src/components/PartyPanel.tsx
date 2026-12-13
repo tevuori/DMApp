@@ -376,7 +376,7 @@ function PcCard({
                 </div>
               ))}
               {sheetAttacks.length > 5 && (
-                <div className="muted small">…a další {sheetAttacks.length - 5} v boji u aktivní postavy</div>
+                <div className="muted small">…a další {sheetAttacks.length - 5} v importovaném sheetu</div>
               )}
             </div>
           )}

@@ -12,16 +12,15 @@ import {
   advanceTurn,
   applyDamage,
   applyHealing,
+  combatantActions,
   critDiceExpr,
   endCombat,
-  flattenMonsterActions,
   formatCombatLog,
   makeAttackDamageEvent,
   makeAttackEvent,
   makeEvent,
   mergeCombatHpSyncTokens,
   mergePartyCombatants,
-  pcAttacksAsActions,
   replaceCombatant,
   sortCombatants,
   startCombat,
@@ -928,11 +927,7 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
   const activeTargetId = active
     ? targetByActor[active.id] || preferredTargetFor(active, combat?.combatants ?? [])?.id || ''
     : ''
-  const activePc =
-    active?.kind === 'pc' && active.pcId !== undefined
-      ? partyPcs.find((pc) => pc.id === active.pcId)
-      : undefined
-  const activeActions = active?.statblock ? flattenMonsterActions(active.statblock) : pcAttacksAsActions(activePc)
+  const activeActions = combatantActions(active)
   const groupedActions = new Map<string, FlatMonsterAction[]>()
   for (const a of activeActions) {
     groupedActions.set(a.sectionTitle, [...(groupedActions.get(a.sectionTitle) ?? []), a])
@@ -1264,8 +1259,8 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
       return (
         <div className="battle-manual-turn">
           <span className="battle-section-kicker">ruční výsledek</span>
-          <strong>{active.name} nemá importované akce</strong>
-          <span className="muted small">u PC vyber cíl a zapiš výsledek hodů hráče</span>
+          <strong>{active.name} nemá automatické akce</strong>
+          <span className="muted small">vyber cíl a zapiš výsledek hodů — u PC hází hráč svoje kostky</span>
           <select className="target-select" value={activeTargetId} onChange={(e) => setTargetByActor({ ...targetByActor, [active.id]: e.target.value })}>
             <option value="">vyber cíl…</option>
             {ordered.filter((c) => c.id !== active.id && !c.defeated).map((c) => (

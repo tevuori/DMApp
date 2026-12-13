@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { Combatant, CombatState, PlayerCharacter } from '../../../shared/types'
+import type { Combatant, CombatState, MonsterStatblock, PlayerCharacter } from '../../../shared/types'
 import { dexInitiativeExpr } from './combatImport'
 import {
   advanceTurn,
   applyDamage,
   applyHealing,
+  combatantActions,
   combatantFromPc,
   critDiceExpr,
   endCombat,
@@ -33,6 +34,37 @@ function combatant(overrides: Partial<Combatant> = {}): Combatant {
     defeated: false,
     sortOrder: 0,
     ...overrides
+  }
+}
+
+function statblock(): MonsterStatblock {
+  return {
+    slug: 'goblin',
+    name: 'Goblin',
+    typeLine: 'small humanoid',
+    ac: '15',
+    hp: 7,
+    hpFormula: '2d6',
+    speed: '30 ft.',
+    abilities: {},
+    extras: [],
+    sections: [{
+      title: 'Actions',
+      items: [{
+        name: 'Scimitar',
+        text: 'Melee Weapon Attack: +4 to hit. Hit: 5 slashing damage.',
+        attack: {
+          name: 'Scimitar',
+          kind: 'Melee Weapon Attack',
+          toHit: 4,
+          target: 'one target',
+          damage: [{ expr: '1d6+2', type: 'slashing' }],
+          text: 'Melee Weapon Attack: +4 to hit. Hit: 5 slashing damage.'
+        }
+      }]
+    }],
+    description: '',
+    sourceUrl: ''
   }
 }
 
@@ -75,6 +107,16 @@ function pc(overrides: Partial<PlayerCharacter> = {}): PlayerCharacter {
     ...overrides
   }
 }
+
+describe('turn action selection', () => {
+  it('keeps automatic attack presets for monsters but suppresses them for PCs', () => {
+    const monster = combatant({ kind: 'monster', name: 'Goblin', statblock: statblock() })
+    const player = combatant({ kind: 'pc', name: 'Áša', statblock: statblock() })
+    expect(combatantActions(monster).map((a) => a.attack.name)).toEqual(['Scimitar'])
+    expect(combatantActions(player)).toEqual([])
+    expect(combatantActions(combatant({ kind: 'npc', name: 'Strážný' }))).toEqual([])
+  })
+})
 
 describe('party combatant import', () => {
   it('creates a PC combatant with HP, AC, conditions and a stable pcId link', () => {

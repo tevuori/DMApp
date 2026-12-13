@@ -387,6 +387,13 @@ export function flattenMonsterActions(statblock: MonsterStatblock): FlatMonsterA
   return out
 }
 
+/** Quick actions belong only to NPC/monster turns. Players roll their own dice;
+ * a PC turn should stay in manual-result mode even if stale data ever supplied a statblock. */
+export function combatantActions(actor: Combatant | null | undefined): FlatMonsterAction[] {
+  if (!actor || actor.kind === 'pc' || !actor.statblock) return []
+  return flattenMonsterActions(actor.statblock)
+}
+
 /** Adapt normalized attacks from pc.data_json to the same quick-action UI model as monster attacks. */
 export function pcAttacksAsActions(pc: PlayerCharacter | null | undefined): FlatMonsterAction[] {
   if (!pc) return []
