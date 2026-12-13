@@ -33,20 +33,36 @@ import type {
   SessionUiState,
   PcItem,
   PlayerCharacter,
+  SettingsSavePayload,
   AiApprovalRequest,
   AiWriteOperation,
   AiWritePreview,
   AssistantStatus,
-  TranscriptSegment
-,
+  TranscriptSegment,
   AssistantHint,
   AssistantHintKind,
-  AssistantHintStatus
-,
+  AssistantHintStatus,
+  AssistantHintCreatedEvent,
   ContinuousState,
   TranscriptCorrection,
-  AssistantHealthItem
+  AssistantHealthItem,
+  RulesIndexStatus,
+  RulesSearchResult
 } from '../shared/types'
+import type {
+  DrConnectionStatus,
+  DrFogMode,
+  DrFogOperationResult,
+  DrFogRectInput,
+  DrIpcResult,
+  DrMapDetail,
+  DrMapSummary,
+  DrMoveUnits,
+  DrShareImageRequest,
+  DrShareImageResult,
+  DrTokenPatch
+} from '../shared/dr'
+import type { DiscordWebhookResult } from '../shared/discordWebhook'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
 
@@ -59,10 +75,17 @@ interface LlmResult {
   previews?: AiWritePreview[]
 }
 
+type RendererSettings = AppSettings & {
+  llm: AppSettings['llm'] & { apiKeySet?: boolean }
+  discord: AppSettings['discord'] & { webhookConfigured?: boolean }
+}
+
 export interface DmApi {
   listCampaigns(): Promise<Campaign[]>
-  getSettings(): Promise<AppSettings & { llm: { apiKeySet?: boolean } }>
-  saveSettings(s: AppSettings & { apiKey?: string }): Promise<boolean>
+  getSettings(): Promise<RendererSettings>
+  saveSettings(s: SettingsSavePayload): Promise<boolean>
+  discordTest(webhookUrl?: string): Promise<DiscordWebhookResult>
+  discordSend(content: string): Promise<DiscordWebhookResult>
   readFile(rel: string): Promise<FileResult>
   writeFile(rel: string, content: string): Promise<{ ok: boolean; error?: string }>
   appendFile(rel: string, content: string): Promise<{ ok: boolean; error?: string }>
@@ -96,6 +119,8 @@ export interface DmApi {
   deleteRelation(id: number): Promise<boolean>
   searchLore(campaign: string, query: string): Promise<LoreHit[]>
   refreshLoreIndex(campaign: string): Promise<number>
+  searchRules(campaign: string, query: string, limit?: number): Promise<RulesSearchResult>
+  rulesIndexStatus(campaign: string): Promise<RulesIndexStatus>
   listEntities(campaign: string): Promise<EntityWithAliases[]>
   upsertEntity(e: Omit<DbEntity, 'id'>): Promise<boolean>
   updateEntity(
@@ -155,7 +180,7 @@ export interface DmApi {
   deleteEncounterPreset(id: number): Promise<boolean>
   loadActiveCombat(campaign: string, fileRel: string): Promise<CombatState | null>
   getCombatEvents(combatId: string, limit?: number): Promise<CombatEvent[]>
-  commitCombat(commit: CombatCommit): Promise<boolean>
+  commitCombat(commit: CombatCommit): Promise<CombatState>
   deleteCombat(combatId: string): Promise<boolean>
   logRoll(entry: {
     expression: string
@@ -202,6 +227,9 @@ export interface DmApi {
     checklistJson: string
     elapsedMs: number
     runningSinceMs: number | null
+    currentSceneAnchor?: string | null
+    currentSceneStartedSec?: number | null
+    sceneStartsJson?: string
   }): Promise<boolean>
   listDiceMacros(campaign: string): Promise<DiceMacro[]>
   addDiceMacro(macro: {
@@ -217,6 +245,25 @@ export interface DmApi {
   ): Promise<boolean>
   deleteDiceMacro(id: number): Promise<boolean>
   listAudio(campaign: string): Promise<AudioFile[]>
+  drStatus(): Promise<DrIpcResult<DrConnectionStatus>>
+  drListMaps(): Promise<DrIpcResult<DrMapSummary[]>>
+  drGetMap(mapId: string): Promise<DrIpcResult<DrMapDetail>>
+  drGetActiveMap(): Promise<DrIpcResult<DrMapDetail | null>>
+  drSetActiveMap(mapId: string | null): Promise<DrIpcResult<{ activeMapId: string | null }>>
+  drUpdateToken(mapId: string, tokenId: string, patch: DrTokenPatch): Promise<DrIpcResult<DrMapDetail>>
+  drMoveToken(
+    mapId: string,
+    tokenId: string,
+    dx: number,
+    dy: number,
+    units: DrMoveUnits
+  ): Promise<DrIpcResult<DrMapDetail>>
+  drPing(mapId: string, x: number, y: number): Promise<DrIpcResult<boolean>>
+  drPingToken(mapId: string, tokenId: string): Promise<DrIpcResult<boolean>>
+  drFogUniform(mapId: string, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>>
+  drFogSend(mapId: string): Promise<DrIpcResult<DrFogOperationResult>>
+  drFogRect(mapId: string, rect: DrFogRectInput, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>>
+  drUploadShareImage(request: DrShareImageRequest): Promise<DrIpcResult<DrShareImageResult>>
   assistantStart(campaignId: string): Promise<{ ok: boolean; error?: string }>
   assistantStop(): Promise<boolean>
   assistantStatus(): Promise<AssistantStatus>
@@ -237,6 +284,7 @@ export interface DmApi {
   assistantHints(campaignId: string): Promise<AssistantHint[]>
   assistantHintStatus(id: number, status: AssistantHintStatus): Promise<boolean>
   onAssistantHint(cb: (hint: AssistantHint) => void): () => void
+  onAssistantHintCreated(cb: (hint: AssistantHintCreatedEvent) => void): () => void
   onAssistantHintBusy(cb: (busy: boolean) => void): () => void
     assistantCorrections: (campaignId: string) => Promise<TranscriptCorrection[]>
   assistantCorrectionAdd: (campaignId: string, mishearing: string, canonical: string) => Promise<boolean>

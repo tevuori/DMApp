@@ -17,7 +17,8 @@ test('assistant hints persist with status workflow and campaign ordering', async
       kind: 'recap',
       prompt_hint: '',
       content: 'první hint',
-      actions: ['search_lore: karavana']
+      actions: ['search_lore: karavana'],
+      suggestions: [{ type: 'damage_pc', pc: 'Ikki Peeky', amount: 5, label: 'Zraň Ikki' }]
     })
     const id2 = db.insertAssistantHint({
       session_id: null,
@@ -35,7 +36,10 @@ test('assistant hints persist with status workflow and campaign ordering', async
     assert.equal(all[0].status, 'new')
     assert.equal(all[0].session_id, sessionId)
     assert.equal(JSON.parse(all[0].actions)[0], 'search_lore: karavana')
+    assert.equal(JSON.parse(all[0].suggestions_json)[0].type, 'damage_pc')
+    assert.equal(JSON.parse(all[0].suggestions_json)[0].amount, 5)
     assert.equal(all[1].actions, '[]')
+    assert.equal(all[1].suggestions_json, '[]')
 
     // dismissal hides from the default listing but stays in the DB
     db.setAssistantHintStatus(id1, 'dismissed')
@@ -76,7 +80,24 @@ test('assistant hints persist with status workflow and campaign ordering', async
     assert.equal(since.length, 1)
     assert.equal(since[0].text, 'druhý')
 
+    // ---- live-assistant: persisted scan watermark (restart-safe resume) ----
+    assert.equal(db.getAssistantScanState(sessionId), null)
+    db.upsertAssistantScanState({ session_id: sessionId, campaign: 'c1', last_segment_id: allSegs[0].id })
+    const scan1 = db.getAssistantScanState(sessionId)
+    assert.equal(scan1?.last_segment_id, allSegs[0].id)
+    assert.equal(scan1?.campaign, 'c1')
+    assert.ok(scan1?.updated_at)
+    // upsert advances, never duplicates the row
+    db.upsertAssistantScanState({ session_id: sessionId, campaign: 'c1', last_segment_id: allSegs[1].id })
+    const scan2 = db.getAssistantScanState(sessionId)
+    assert.equal(scan2?.last_segment_id, allSegs[1].id)
     db.endSession(sessionId)
+    // the watermark survives session end (restart/resume insurance)…
+    assert.equal(db.getAssistantScanState(sessionId)?.last_segment_id, allSegs[1].id)
+    // …while a different session has an independent one
+    const otherSession = db.startSession('c1', 'c1/other.md', 'test')
+    assert.equal(db.getAssistantScanState(otherSession), null)
+    db.endSession(otherSession)
   } finally {
     rmSync(userData, { recursive: true, force: true })
     delete process.env.DMAPP_TEST_USERDATA

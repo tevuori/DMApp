@@ -3,6 +3,7 @@ import { getSettings } from './settings'
 import { getDb } from './db'
 import { execTool, TOOLS, type AgentCtx } from './llmTools'
 import type { AiApprovalFn } from './aiSafety'
+import { redactDiscordWebhookUrls, sanitizeMessagesForLlm } from '../shared/discordWebhook'
 
 export interface TokenUsage {
   prompt: number
@@ -46,7 +47,7 @@ function logLlm(kind: string, model: string, prompt: string, response: string): 
   try {
     getDb()
       .prepare('INSERT INTO llm_log (kind, model, prompt, response) VALUES (?, ?, ?, ?)')
-      .run(kind, model, prompt, response)
+      .run(kind, model, redactDiscordWebhookUrls(prompt), redactDiscordWebhookUrls(response))
   } catch {
     /* logging is best-effort */
   }
@@ -78,7 +79,7 @@ async function rawChat(
       },
       body: JSON.stringify({
         model,
-        messages,
+        messages: sanitizeMessagesForLlm(messages),
         ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {})
       })
     })
@@ -110,7 +111,7 @@ async function rawChatStream(
     const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages, stream: true, ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {}) })
+      body: JSON.stringify({ model, messages: sanitizeMessagesForLlm(messages), stream: true, ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {}) })
     })
     if (!res.ok || !res.body) {
       const body = await res.text().catch(() => '')

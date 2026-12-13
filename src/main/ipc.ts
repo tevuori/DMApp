@@ -3,8 +3,9 @@ import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
 import type { FSWatcher } from 'fs'
 import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery } from './campaigns'
 import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
+import { refreshRulesIndex, searchRulesReference } from './rulesIndex'
 import { removeSectionFromText } from './sections'
-import { getSettings, saveSettings } from './settings'
+import { getSettings, maskSettingsForRenderer, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
 import type { AgentCtx } from './llmTools'
 import {
@@ -96,6 +97,8 @@ import { continuousState, initContinuousLoop, reconcileContinuousLoop } from './
 import { scanAssets } from './assets'
 import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
 import { requestAiApproval, resolveAiApproval } from './aiApproval'
+import { sendDiscordTestMessage, sendDiscordWebhookMessage } from './discordWebhook'
+import { isDiscordWebhookUrl } from '../shared/discordWebhook'
 import type {
   AppSettings,
   ChatMessage,
@@ -107,12 +110,43 @@ import type {
   EncounterPresetEntry,
   LootItem,
   ManualSessionEventKind,
-  PlayerCharacter
-,
+  PlayerCharacter,
+  SettingsSavePayload,
   AssistantHintKind,
   AssistantHintStatus
 } from '../shared/types'
 import { buildContradictionUserPrompt, parseContradictionResponse } from '../shared/canonWorkflow'
+import {
+  drApplyFogRectangle,
+  drGetActiveMap,
+  drGetMap,
+  drGetStatus,
+  drListMaps,
+  drMoveToken,
+  drPing,
+  drPingToken,
+  drSendLiveFog,
+  drSetActiveMap,
+  drSetUniformFog,
+  drUpdateToken,
+  drUploadAndShareImage
+} from './drLive'
+import type {
+  DrFogMode,
+  DrFogRectInput,
+  DrIpcResult,
+  DrMoveUnits,
+  DrShareImageRequest,
+  DrTokenPatch
+} from '../shared/dr'
+
+async function drIpc<T>(work: () => Promise<T>): Promise<DrIpcResult<T>> {
+  try {
+    return { ok: true, data: await work() }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
 
 const watchers = new Map<string, FSWatcher>()
 
@@ -129,14 +163,15 @@ function isNpcName(name: string): boolean {
 export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('campaigns:list', () => listCampaigns())
 
-  ipcMain.handle('settings:get', () => {
-    const s = getSettings()
-    // never leak full key to renderer logs — send masked + length
-    return { ...s, llm: { ...s.llm, apiKeySet: s.llm.apiKey.length > 0 } }
-  })
+  ipcMain.handle('settings:get', () => maskSettingsForRenderer(getSettings()))
 
-  ipcMain.handle('settings:save', (_e, next: AppSettings & { apiKey?: string }) => {
+  ipcMain.handle('settings:save', (_e, next: SettingsSavePayload) => {
     const cur = getSettings()
+    const incomingWebhook = next.discord?.webhookUrl?.trim() ?? ''
+    if (incomingWebhook && !isDiscordWebhookUrl(incomingWebhook)) {
+      throw new Error('Discord webhook URL musí začínat https://discord.com/api/webhooks/ nebo https://canary.discord.com/api/webhooks/.')
+    }
+    const validIncomingWebhook = incomingWebhook
     const merged: AppSettings = {
       workspaceRoot: next.workspaceRoot ?? cur.workspaceRoot,
       llm: {
@@ -161,6 +196,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         baseUrl: next.dungeonRevealer?.baseUrl ?? cur.dungeonRevealer.baseUrl,
         passwordFile: next.dungeonRevealer?.passwordFile ?? cur.dungeonRevealer.passwordFile
       },
+      discord: {
+        // blank input means "keep stored webhook"; clearing is explicit because
+        // the renderer normally receives only the masked/empty copy
+        webhookUrl: next.clearDiscordWebhook ? '' : validIncomingWebhook || cur.discord.webhookUrl
+      },
       assistant: {
         pythonPath: next.assistant?.pythonPath ?? cur.assistant.pythonPath,
         modelDir: next.assistant?.modelDir ?? cur.assistant.modelDir,
@@ -183,6 +223,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     reconcileContinuousLoop()
     return true
   })
+
+  // Discord webhook — explicit user-triggered sends only; the URL never leaves main.
+  ipcMain.handle('discord:test', (_e, webhookUrl?: string) => sendDiscordTestMessage(webhookUrl))
+  ipcMain.handle('discord:send', (_e, content: string) => sendDiscordWebhookMessage(content))
 
   ipcMain.handle('fs:read', (_e, relPath: string) => {
     const abs = resolveInWorkspace(relPath)
@@ -312,6 +356,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     searchLoreFts(campaign, query)
   )
   ipcMain.handle('lore:refresh', (_e, campaign: string) => refreshLoreIndex(campaign))
+  ipcMain.handle('rules:search', (_e, campaign: string, query: string, limit?: number) =>
+    searchRulesReference(campaign, query, limit)
+  )
+  ipcMain.handle('rules:status', (_e, campaign: string) => refreshRulesIndex(campaign))
 
   // --- entities (npc/place/faction/artifact) + aliasy + backlinky ---
   ipcMain.handle('entity:list', (_e, campaign: string) => listEntities(campaign))
@@ -511,10 +559,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     getActiveCombat(campaign, fileRel)
   )
   ipcMain.handle('combat:events', (_e, combatId: string, limit?: number) => getCombatEvents(combatId, limit))
-  ipcMain.handle('combat:commit', (_e, commit: CombatCommit) => {
-    commitCombat(commit)
-    return true
-  })
+  ipcMain.handle('combat:commit', (_e, commit: CombatCommit) => commitCombat(commit))
   ipcMain.handle('combat:delete', (_e, combatId: string) => {
     deleteCombat(combatId)
     return true
@@ -635,6 +680,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         checklistJson: string
         elapsedMs: number
         runningSinceMs: number | null
+        currentSceneAnchor?: string | null
+        currentSceneStartedSec?: number | null
+        sceneStartsJson?: string
       }
     ) => {
       if (!state.campaign || !state.fileRel) return false
@@ -683,6 +731,31 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   // --- local audio scan ---
   ipcMain.handle('audio:list', (_e, campaign: string) => scanAudio(campaign))
 
+  // --- Dungeon Revealer live cockpit ---
+  // All remote mutations are explicit user actions from DrPanel. This block
+  // intentionally exposes no map/token/image deletion endpoint at all.
+  ipcMain.handle('dr:status', () => drIpc(() => drGetStatus()))
+  ipcMain.handle('dr:listMaps', () => drIpc(() => drListMaps()))
+  ipcMain.handle('dr:getMap', (_e, mapId: string) => drIpc(() => drGetMap(mapId)))
+  ipcMain.handle('dr:getActiveMap', () => drIpc(() => drGetActiveMap()))
+  ipcMain.handle('dr:setActiveMap', (_e, mapId: string | null) => drIpc(() => drSetActiveMap(mapId)))
+  ipcMain.handle('dr:updateToken', (_e, mapId: string, tokenId: string, patch: DrTokenPatch) =>
+    drIpc(() => drUpdateToken(mapId, tokenId, patch))
+  )
+  ipcMain.handle('dr:moveToken', (_e, mapId: string, tokenId: string, dx: number, dy: number, units: DrMoveUnits) =>
+    drIpc(() => drMoveToken(mapId, tokenId, dx, dy, units))
+  )
+  ipcMain.handle('dr:ping', (_e, mapId: string, x: number, y: number) => drIpc(() => drPing(mapId, x, y)))
+  ipcMain.handle('dr:pingToken', (_e, mapId: string, tokenId: string) => drIpc(() => drPingToken(mapId, tokenId)))
+  ipcMain.handle('dr:fogUniform', (_e, mapId: string, mode: DrFogMode) => drIpc(() => drSetUniformFog(mapId, mode)))
+  ipcMain.handle('dr:fogSend', (_e, mapId: string) => drIpc(() => drSendLiveFog(mapId)))
+  ipcMain.handle('dr:fogRect', (_e, mapId: string, rect: DrFogRectInput, mode: DrFogMode) =>
+    drIpc(() => drApplyFogRectangle(mapId, rect, mode))
+  )
+  ipcMain.handle('dr:uploadShareImage', (_e, request: DrShareImageRequest) =>
+    drIpc(() => drUploadAndShareImage(request))
+  )
+
   // --- AI assistant (continuous STT sidecar) ---
   initAssistantEvents(getWindow)
   ipcMain.handle('assistant:start', (_e, campaignId: string) => {
@@ -706,9 +779,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     async (_e, campaignId: string, fileRel: string | null, kind: AssistantHintKind, promptHint?: string) => {
       if (!campaignId) return { ok: false, error: 'chybí kampaň' }
       const res = await generateHint(campaignId, fileRel, kind, promptHint, getWindow)
-      // push the fresh hint so every open panel updates even when the hotkey
-      // triggered generation from outside the assistant tab
-      if (res.ok && res.hint) getWindow()?.webContents.send('assistant:hintNew', res.hint)
+      // generateHint emits assistant:hintNew + assistant:hint-created at the
+      // insertion point; forwarding them here as well would double-count badges.
       return { ok: res.ok, error: res.error, busy: res.busy }
     }
   )

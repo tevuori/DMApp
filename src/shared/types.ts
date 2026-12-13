@@ -100,13 +100,26 @@ export interface DungeonRevealerSettings {
   passwordFile: string
 }
 
+export interface DiscordSettings {
+  /** full webhook URL lives only in the main-process settings file; renderer gets a masked/empty copy */
+  webhookUrl: string
+}
+
 export interface AppSettings {
   workspaceRoot: string
   llm: LlmSettings
   aiSafety: AiSafetySettings
   generation: GenerationSettings
   dungeonRevealer: DungeonRevealerSettings
+  discord: DiscordSettings
   assistant: AssistantSettings
+}
+
+/** IPC payload for settings:save. Empty secrets mean "keep the stored value";
+ * explicit clear flags are needed for destructive removal. */
+export type SettingsSavePayload = AppSettings & {
+  apiKey?: string
+  clearDiscordWebhook?: boolean
 }
 
 export type AiWriteOpStatus = 'applied' | 'dry-run' | 'rejected' | 'rolled-back'
@@ -201,6 +214,57 @@ export interface LoreHit {
   heading?: string
 }
 
+// ---- rules/reference retrieval ----
+
+/** one citable chunk from the rules/reference index */
+export interface RulesHit {
+  /** file path relative to workspace root */
+  file: string
+  /** 1-based markdown line; undefined for PDFs */
+  line?: number
+  /** inclusive end line for markdown chunks */
+  endLine?: number
+  /** 1-based physical PDF page */
+  page?: number
+  /** parent heading breadcrumb for markdown chunks */
+  heading?: string
+  /** chunk body (bounded, with overlap inside long sections) */
+  text: string
+  kind: 'markdown' | 'pdf'
+  /** current-campaign markdown is campaign scope; rule files/PDFs are global */
+  scope: 'campaign' | 'global'
+  ruleLike: boolean
+  /** deterministic source tier used for ranking, lower is better */
+  sourcePriority: number
+}
+
+export interface RulesIndexStatus {
+  /** files seen in the workspace scan (markdown+pdf candidates) */
+  scannedFiles: number
+  /** files belonging to the deterministic rules corpus for this campaign */
+  eligibleFiles: number
+  /** files newly reindexed by this refresh */
+  reindexedFiles: number
+  /** total corpus files already in a healthy index state */
+  indexedFiles: number
+  /** PDF files in the corpus */
+  pdfFiles: number
+  indexedPdfFiles: number
+  /** PDFs with extraction errors or no usable converter */
+  skippedPdfFiles: number
+  /** PDFs not converted yet because indexing is deliberately rate-limited */
+  pendingPdfFiles: number
+  /** null = no PDF in corpus / not checked */
+  pdftotextAvailable: boolean | null
+  /** short human-readable indexing/conversion errors (bounded) */
+  errors: string[]
+}
+
+export interface RulesSearchResult {
+  hits: RulesHit[]
+  status: RulesIndexStatus
+}
+
 export interface CanonFact {
   id: number
   campaign: string
@@ -256,6 +320,10 @@ export interface PlayerCharacter {
   ac: number
   maxHp: number
   hp: number
+  /** dexterity modifier used for initiative and tie-breaks */
+  dexMod: number
+  /** raw JSON character-sheet payload imported from D&D Beyond-like PDFs */
+  dataJson: string
   /** skill modifiers — passive score = 10 + bonus */
   percBonus: number
   insBonus: number
@@ -264,6 +332,67 @@ export interface PlayerCharacter {
   /** JSON array of active condition/injury names */
   conditions: string
   notes: string
+}
+
+export type PcAbilityKey = 'STR' | 'DEX' | 'CON' | 'INT' | 'WIS' | 'CHA'
+
+/** normalized attack row from the imported character-sheet JSON payload */
+export interface PcSheetAttack {
+  name: string
+  /** numeric hit bonus parsed from values such as '+6' or 6 */
+  toHit?: number
+  /** original hit text when it was present in the source payload */
+  hitText?: string
+  /** rollable/flat damage parts; flat values use a numeric expr such as '3' */
+  damage: DamagePart[]
+  /** original damage text, useful as a compact fallback label */
+  damageText: string
+  notes: string
+}
+
+/** spellcasting summary with common list names lifted out for easy UI access */
+export interface PcSheetSpellcasting {
+  ability?: string
+  saveDC?: number
+  attackBonus?: number
+  source?: string
+  slots: Record<string, number>
+  cantrips: string[]
+  level1: string[]
+  alwaysPrepared: string[]
+  listedSpells: string[]
+  sources: string[]
+  /** additional array-valued spell lists keyed by their original JSON key */
+  otherLists: Record<string, string[]>
+  spellListNote?: string
+}
+
+/**
+ * Tolerant normalized view of pc.data_json. Missing or malformed pieces are
+ * represented as empty records/arrays instead of throwing; unknown source keys
+ * intentionally stay only in the raw pc.data_json payload.
+ */
+export interface PcSheetData {
+  source?: Record<string, unknown>
+  species?: string
+  lineage?: string
+  background?: string
+  subclass?: string
+  abilities: Partial<Record<PcAbilityKey, number>>
+  savingThrows: Partial<Record<PcAbilityKey, number>>
+  passive: Record<string, number>
+  speed: Record<string, number>
+  proficiencyBonus?: number
+  initiative?: number
+  hitDice?: string
+  attacks: PcSheetAttack[]
+  features: string[]
+  senses: string[]
+  defenses: string[]
+  spellcasting: PcSheetSpellcasting | null
+  currency: Record<string, number>
+  inventoryNote?: string
+  unarmedStrikeNote?: string
 }
 
 export interface PcItem {
@@ -334,6 +463,9 @@ export type SessionEventKind =
   | 'pc_damage'
   | 'pc_heal'
   | 'pc_condition'
+  | 'combat_start'
+  | 'combat_end'
+  | 'combat_event'
 
 export type ManualSessionEventKind = Extract<SessionEventKind, 'note' | 'monster_kill'>
 
@@ -346,16 +478,22 @@ export interface SessionRun {
   ended_at: string | null
 }
 
-/** Persistent UI state of a session document (checklist + timer). */
+/** Persistent UI state of a session document (checklist + timer + current scene anchor). */
 export interface SessionUiState {
   campaign: string
   fileRel: string
-  /** JSON object mapping section anchor → elapsed seconds when checked */
+  /** legacy anchor→seconds object, or v2 envelope with optional exact sceneStarts; older formats stay readable */
   checklistJson: string
   /** accumulated timer milliseconds, excluding an active running segment */
   elapsedMs: number
   /** epoch milliseconds when the running segment started; null when paused */
   runningSinceMs: number | null
+  /** h2 anchor of the scene currently on the table; null when no scene is active */
+  currentSceneAnchor: string | null
+  /** session-timer second when the current scene started; null without an active scene */
+  currentSceneStartedSec: number | null
+  /** JSON object mapping scene anchor → explicit start second; incomplete half-open starts are cleared when the scene leaves the table */
+  sceneStartsJson: string
   updatedAt: string
 }
 
@@ -460,6 +598,8 @@ export interface Combatant {
   ac?: number
   maxHp: number
   hp: number
+  /** internal PC-HP synchronization lineage token written by the main-process DB; clients must preserve it verbatim */
+  hpSyncRev?: number
   tempHp: number
   conditions: string[]
   concentration: string | null
@@ -504,6 +644,8 @@ export type CombatEventKind =
 
 export interface CombatEvent {
   id?: number
+  /** client-generated idempotency key; repeated commits of the same mutation must not duplicate it */
+  clientId?: string
   combatId: string
   campaign: string
   fileRel: string
@@ -599,7 +741,7 @@ export type TranscriptSource = 'mic' | 'sys'
 /** one decoded speech segment from the STT sidecar */
 /** quick-action kinds the AI assistant can generate on demand (phase 2);
  * 'auto' marks hints produced autonomously by the continuous loop (phase 3) */
-export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice' | 'auto'
+export type AssistantHintKind = 'readaloud' | 'enemies' | 'npc' | 'recap' | 'advice' | 'custom' | 'auto'
 
 export type AssistantHintStatus = 'new' | 'accepted' | 'dismissed'
 
@@ -643,8 +785,22 @@ export interface AssistantHint {
   content: string
   /** JSON array of human-readable tool action logs from the generating agent run */
   actions: string
+  /** JSON array of validated structured action suggestions; execution always requires DM confirmation */
+  suggestions_json: string
   status: AssistantHintStatus
   created_at: string
+}
+
+/** minimal push payload emitted whenever a hint is inserted. The full hint still
+ * travels in assistant:hintNew for panel state; this compact event powers badges
+ * and toasts outside the assistant tab without shipping the whole markdown body. */
+export interface AssistantHintCreatedEvent {
+  id: number
+  session_id: number | null
+  campaign: string
+  kind: AssistantHintKind
+  created_at: string
+  preview: string
 }
 
 export interface TranscriptSegment {

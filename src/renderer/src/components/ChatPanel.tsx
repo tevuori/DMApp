@@ -48,7 +48,7 @@ const MODE_DEFS: Record<AgentMode, { label: string; hint: string; system: string
     label: 'Pomocník při hraní',
     hint: 'pravidla, lore lookup, improvizace, rychlé změny za běhu',
     system:
-      'Režim: POMOCNÍK PŘI HRANÍ. Buď rychlý stolní copilot DMe. Odpovídej krátce a prakticky. Hledej v kampani přes search_lore, pomáhej s pravidly D&D 5e/2024, improvizací mimo mapu, NPC reakcemi a okamžitými dopady. Používej nástroje pro hody kostkami, úpravu HP/statů PC, rychlé lore poznámky, vložení improvizovaného obsahu do dokumentu, přidání monster a případně rychlou battlemapu/asset. U nezvratných změn světa nejdřív zvaž proposed canon místo confirmed.'
+      'Režim: POMOCNÍK PŘI HRANÍ. Buď rychlý stolní copilot DMe. Odpovídej krátce a prakticky. Hledej světské lore přes search_lore a pravidla/reference přes search_rules. Pomáhej s pravidly D&D 5e/2024, improvizací mimo mapu, NPC reakcemi a okamžitými dopady. Používej nástroje pro hody kostkami, úpravu HP/statů PC, rychlé lore poznámky, vložení improvizovaného obsahu do dokumentu, přidání monster a případně rychlou battlemapu/asset. U nezvratných změn světa nejdřív zvaž proposed canon místo confirmed.'
   }
 }
 
@@ -167,6 +167,7 @@ export function ChatPanel({
       aiSafety: { ...s.aiSafety, dryRun: checked },
       generation: s.generation,
       dungeonRevealer: s.dungeonRevealer,
+      discord: s.discord,
       assistant: s.assistant
     })
     setNotice(checked ? 'Dry-run zapnutý — AI dokumenty nezmění.' : 'Dry-run vypnutý.')
@@ -201,7 +202,8 @@ export function ChatPanel({
     const sysParts: string[] = [
       'Jsi asistent Dungeon Mastera pro českou D&D 5e 2024 kampaň. Odpovídej česky, stručně, použitelně u stolu, ve stylu dokumentu. Výstup formátuj markdownem vložitelným přímo do session dokumentu.',
       MODE_DEFS[agentMode].system,
-      'Máš k dispozici nástroje propojené s aplikací — vkládat text do dokumentu (append_to_document / insert_under_heading), hledat a přidávat AIDEDD monstra (search_monster_database / add_monster), generovat a kategorizovat obrázky přes Gemini pipeline (generate_visual_asset), exportovat mapy a upravovat tokeny v Dungeon Revealeru (export_asset_to_dungeon_revealer / update_dungeon_revealer_tokens), zapisovat kanon a hooky, prohledávat kampaň (search_lore), házet kostkami (roll_dice), měnit HP/stavy/staty PC (damage_pc / heal_pc / pc_condition / update_pc_stats) a rychle upravovat lore poznámky (update_lore_note). Používej je, když má uživatelův požadavek reálný efekt v aplikaci — nepiš jen, že to jde udělat. Když do dokumentu zapisuješ vygenerovanou mapu/asset, vždy použij skutečný markdown image embed vrácený nástrojem (`![název](relativní/cesta.png)`), ne jen textovou cestu.'
+      'Máš k dispozici nástroje propojené s aplikací — vkládat text do dokumentu (append_to_document / insert_under_heading), hledat a přidávat AIDEDD monstra (search_monster_database / add_monster), generovat a kategorizovat obrázky přes Gemini pipeline (generate_visual_asset), exportovat mapy a upravovat tokeny v Dungeon Revealeru (export_asset_to_dungeon_revealer / update_dungeon_revealer_tokens), zapisovat kanon a hooky, prohledávat světskou kampaň (search_lore), vyhledávat pravidlové/reference chunky v markdownu a PDF (search_rules), házet kostkami (roll_dice), měnit HP/stavy/staty PC (damage_pc / heal_pc / pc_condition / update_pc_stats) a rychle upravovat lore poznámky (update_lore_note). Používej je, když má uživatelův požadavek reálný efekt v aplikaci — nepiš jen, že to jde udělat. Když do dokumentu zapisuješ vygenerovanou mapu/asset, vždy použij skutečný markdown image embed vrácený nástrojem (`![název](relativní/cesta.png)`), ne jen textovou cestu.',
+      'KOTVENÍ PRAVIDEL: u každé otázky na mechaniku, domácí pravidlo, staty/checky/kouzla nebo obsah character sheetu nejdřív použij search_rules. Odpověď zakotvi v citacích vrácených pasáží (soubor:řádky/sekce nebo strana PDF) a odděl je od vlastního odhadu. Když pasáže nic nenajdou, jsou nejednoznačné nebo si nejsi jistý, výslovně to řekni — nikdy nehalucinuj citaci ani přesné pravidlo. search_lore používej pro lore/NPC/minulost, ne jako náhradu pravidlového indexu.'
     ]
     if (withCanon && campaignId) {
       const facts = await window.api.listCanon(campaignId)

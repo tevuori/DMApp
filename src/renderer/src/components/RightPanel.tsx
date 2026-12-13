@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DocMeta } from '../../../shared/types'
 import { DicePanel, type RollEntry } from './DicePanel'
 import { MonsterPanel } from './MonsterPanel'
@@ -14,8 +14,9 @@ import { PartyPanel } from './PartyPanel'
 import { EncounterPanel } from './EncounterPanel'
 import { AudioPanel } from './AudioPanel'
 import { AssistantPanel } from './AssistantPanel'
+import { DrPanel } from './DrPanel'
 
-export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat' | 'assistant'
+export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'dr' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat' | 'assistant'
 
 type TabGroupId = 'table' | 'characters' | 'campaign' | 'media'
 
@@ -29,6 +30,7 @@ const TAB_DEFS: Record<RightTab, TabDef> = {
   combat: { label: 'Boj', description: 'iniciativa, HP a akce' },
   encounter: { label: 'Obtížnost', description: 'obtížnost a varianty encounterů' },
   dice: { label: 'Kostky', description: 'hody, makra a historie' },
+  dr: { label: 'DR mapy', description: 'Dungeon Revealer mapy, tokeny, fog a handouty' },
   monster: { label: 'Monstra', description: 'statblocky a import monster' },
   npc: { label: 'NPC', description: 'postavy, vztahy a poznámky' },
   party: { label: 'Družina', description: 'hráčské postavy, HP a inventář' },
@@ -42,7 +44,7 @@ const TAB_DEFS: Record<RightTab, TabDef> = {
 }
 
 const TAB_GROUPS: { id: TabGroupId; label: string; tabs: RightTab[] }[] = [
-  { id: 'table', label: 'Stůl', tabs: ['session', 'combat', 'encounter', 'dice', 'assistant'] },
+  { id: 'table', label: 'Stůl', tabs: ['session', 'combat', 'encounter', 'dice', 'dr', 'assistant'] },
   { id: 'characters', label: 'Postavy', tabs: ['party', 'npc', 'monster'] },
   { id: 'campaign', label: 'Kampaň', tabs: ['entity', 'canon', 'loot'] },
   { id: 'media', label: 'Média/AI', tabs: ['assets', 'audio', 'chat'] }
@@ -70,7 +72,30 @@ interface Props {
 
 export function RightPanel(props: Props): React.JSX.Element {
   const tab = props.activeTab
+  const [assistantUnread, setAssistantUnread] = useState(0)
+  const activeTabRef = useRef(tab)
   const [panelWidth, setPanelWidth] = useState(() => Number(localStorage.getItem('dmapp.rightPanelWidth')) || 348)
+
+  useEffect(() => {
+    activeTabRef.current = tab
+    if (tab === 'assistant') setAssistantUnread(0)
+  }, [tab])
+
+  useEffect(() => {
+    setAssistantUnread(0)
+  }, [props.campaignId])
+
+  // Hint-created is emitted in main at the insertion point for both manual and
+  // autonomous hints. The badge is intentionally lightweight — opening AI ucho
+  // is the read acknowledgement, no extra DB schema or modal workflow.
+  useEffect(() => {
+    return window.api.onAssistantHintCreated((hint) => {
+      if (props.campaignId && hint.campaign !== props.campaignId) return
+      if (activeTabRef.current !== 'assistant') {
+        setAssistantUnread((count) => count + 1)
+      }
+    })
+  }, [props.campaignId])
   const beginResize = (event: React.MouseEvent): void => {
     event.preventDefault()
     const move = (e: MouseEvent): void => {
@@ -112,7 +137,12 @@ export function RightPanel(props: Props): React.JSX.Element {
               onClick={() => props.onTabChange(lastTabs[group.id] ?? group.tabs[0])}
               title={group.tabs.map((t) => TAB_DEFS[t].label).join(' · ')}
             >
-              {group.label}
+              <span>{group.label}</span>
+              {group.id === 'table' && activeGroup.id !== 'table' && assistantUnread > 0 && (
+                <span className="tab-unread-badge" aria-label={`${assistantUnread} nových AI hintů`}>
+                  {assistantUnread}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -132,6 +162,11 @@ export function RightPanel(props: Props): React.JSX.Element {
                 title={def.description}
               >
                 <span>{def.label}</span>
+                {t === 'assistant' && assistantUnread > 0 && (
+                  <span className="tab-unread-badge" aria-label={`${assistantUnread} nových AI hintů`}>
+                    {assistantUnread}
+                  </span>
+                )}
               </button>
             )
           })}
@@ -168,6 +203,7 @@ export function RightPanel(props: Props): React.JSX.Element {
         {tab === 'dice' && (
           <DicePanel campaignId={props.campaignId} rolls={props.rolls} onRoll={props.onRoll} onClear={props.onClearRolls} />
         )}
+        {tab === 'dr' && <DrPanel campaignId={props.campaignId} docContent={props.docContent} />}
         {tab === 'monster' && (
           <MonsterPanel
             currentFileRel={props.fileRel}

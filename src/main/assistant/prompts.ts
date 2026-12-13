@@ -2,6 +2,10 @@
 // so it is unit-testable in isolation. The brain (brain.ts) wires these to the DB.
 
 import { parsePcConditions } from '../../shared/partyMath'
+import {
+  sanitizeAssistantActionSuggestions,
+  type AssistantActionSuggestion
+} from '../../shared/assistantActions'
 import type {
   AssistantHintKind,
   CombatState,
@@ -50,6 +54,12 @@ export const HINT_KIND_DEFS: Record<
     icon: '💡',
     instruction:
       'Rychlá rada u stolu: 1) jednou větou co se právě děje, 2) 2–3 konkrétní akce, které můžu jako DM udělat hned teď (přečíst popis, nechat reagovat NPC, připomenout pravidlo, zvednout tempo, hodit na něco hráče). Buď velmi stručný, česky, okamžitě použitelné.'
+  },
+  custom: {
+    label: 'Vlastní hint',
+    icon: '💬',
+    instruction:
+      'Odpověz přímo na upřesnění/otázku DM níže. Drž se aktuální situace z transcriptu, otevřeného dokumentu a ground-truth stavu; výstup má být okamžitě použitelný u stolu. Česky, stručně, markdown. Pokud upřesnění vyžaduje nejistý pravidlový výklad, označ ho jako interpretaci a nabídni praktický postup.'
   },
   // never manually requested — defensive fallback in case an autonomous hint is
   // re-generated through the manual path; autonomous hints use tick prompts instead
@@ -142,7 +152,8 @@ export function buildHintMessages(input: HintContextInput): { system: string; us
   const def = HINT_KIND_DEFS[input.kind]
   const sysParts: string[] = [
     'Jsi kontinuální asistent Dungeon Mastera při české D&D 5e 2024 hře. Právě běží session — DM potřebuje rychlou, prakticky použitelnou odpověď u stolu. Piš česky, stručně, v markdownu.',
-    'Máš k dispozici nástroje aplikace: search_lore (hledání v kampani), search_monster_database / add_monster (AIDEDD bestiář), roll_dice a další. Používej je tam, kde zlepší kvalitu odpovědi — zejména search_lore pro konzistenci s kampaní. Nezapisuj nic do dokumentů ani kanonu, pokud to není výslovně žádané — tvůj výstup je hint pro DMe, který sám rozhodne, co s ním.'
+    'Máš k dispozici nástroje aplikace: search_rules (chunkované pravidlové/reference pasáže z markdownu a PDF s citacemi soubor:řádky/sekce/strana), search_lore (hledání světského lore v kampani), search_monster_database / add_monster (AIDEDD bestiář), roll_dice a další. Používej je tam, kde zlepší kvalitu odpovědi — zejména search_rules pro mechaniky a homebrew a search_lore pro konzistenci s kampaní. Nezapisuj nic do dokumentů ani kanonu, pokud to není výslovně žádané — tvůj výstup je hint pro DMe, který sám rozhodne, co s ním.',
+    'KOTVENÍ PRAVIDEL: u každé pravidlové/reference odpovědi nejdřív použij search_rules. Zakotvi odpověď v nalezených pasážích a uveď jejich citace; jasně rozliš nalezený text od vlastního odhadu. Pokud pasáže neodpovídají nebo jsou nejednoznačné, řekni výslovně nejistotu místo halucinace pravidla či citace.'
   ]
   if (input.canonFacts.length) {
     sysParts.push(`KANON — potvrzené fakty kampaně (nerozporovat):\n${input.canonFacts.join('\n')}`)
@@ -183,6 +194,7 @@ export function buildHintMessages(input: HintContextInput): { system: string; us
 export interface TickHint {
   kind: AssistantHintKind
   content: string
+  suggestions: AssistantActionSuggestion[]
 }
 
 export interface TickParseResult {
@@ -220,9 +232,26 @@ export function parseTickResponse(text: string): TickParseResult | null {
       const kind = VALID_KINDS.includes(rec.kind as AssistantHintKind)
         ? (rec.kind as AssistantHintKind)
         : 'auto'
-      hints.push({ kind, content: content.slice(0, 1200) })
+      hints.push({
+        kind,
+        content: content.slice(0, 1200),
+        suggestions: sanitizeAssistantActionSuggestions(rec.suggestions, 2)
+      })
     }
   }
+  // At most two executable suggestions per scan, even when both hint slots are used.
+  // This keeps the opt-in experiment sparse instead of turning the panel into a queue
+  // of dangerous-looking buttons.
+  let suggestionBudget = 2
+  for (const hint of hints) {
+    if (suggestionBudget <= 0) {
+      hint.suggestions = []
+    } else {
+      hint.suggestions = hint.suggestions.slice(0, suggestionBudget)
+      suggestionBudget -= hint.suggestions.length
+    }
+  }
+
   const canonFacts: string[] = []
   if (Array.isArray(obj.canonFacts)) {
     for (const f of obj.canonFacts) {
@@ -263,17 +292,27 @@ export function buildTickMessages(input: TickContextInput): { system: string; us
   const sysParts: string[] = [
     'Jsi tichý pozorovatel české D&D 5e session — kontinuální asistent DM-e. Analyzuješ průběžný transcript hry a pomáháš JEN když je to opravdu užitečné.',
     `VÝSTUP: striktně JSON objekt, žádný markdown ani text kolem:
-{"hints": [{"kind": "...", "content": "..."}], "canonFacts": ["..."], "npcs": [{"name": "...", "role": "..."}]}
+{"hints": [{"kind": "...", "content": "...", "suggestions": []}], "canonFacts": ["..."], "npcs": [{"name": "...", "role": "..."}]}
 
 PRAVIDLA:
-- "hints": max 2, VĚTŠINOU PRÁZDNÉ. Vypiš jen když DM zjevně potřebuje pomoc: nejasná pravidlová situace, hráči čekají na reakci něčeho, co DM nemá připravené, zapomenutý detail z PAMĚTI, otevřené vlákno hrozí zapadnout. V běžné hře vrať "hints": []. kind ∈ readaloud|enemies|npc|recap|advice|auto. content česky, stručně, max ~80 slov, použitelné u stolu.
+- "hints": max 2, VĚTŠINOU PRÁZDNÉ. Vypiš jen když DM zjevně potřebuje pomoc: nejasná pravidlová situace, hráči čekají na reakci něčeho, co DM nemá připravené, zapomenutý detail z PAMĚTI, otevřené vlákno hrozí zapadnout. V běžné hře vrať "hints": []. kind ∈ readaloud|enemies|npc|recap|advice|auto. content česky, stručně, max ~80 slov, použitelné u stolu. "suggestions" nech prázdné, pokud není výslovně povolené níže.
 - "canonFacts": max 2, jen trvalé světové fakty nově zjevené u stolu (ne HP, ne dočasné stavy, ne počty). Atomické věty „podmět — vztah — doplněk". Obvykle prázdné.
 - "npcs": max 2, jen skutečná vlastní jména postav poprvé zjevená ve hře (ne rasy, ne typy monster). Pozor na chyby přepisu — zapiš jméno v nejpravděpodobnější podobě. Obvykle prázdné.
-- Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.`
+- Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.
+- Autonomní scan nemá k dispozici nástrojové citace. Pokud pravidlovou poznámkou nejsi jistý, netvrď ji jako fakt — napiš ji jako doporučení k ověření přes search_rules.`
   ]
   if (input.experimentActions) {
     sysParts.push(
-      `EXPERIMENT — detekce herních akcí: když hráč v transcriptu deklaruje mechanicky relevantní akci (útok, pohyb v boji, kouzlo, speciální manévr), přidej hint kind "auto" s pravidlovou poznámkou — např. opportunity attack u odchodu z dosahu, advantage/disadvantage podmínky, koncentrace u kouzla. Stále max 2 hinty celkem a jen u skutečně deklarovaných akcí — nikdy si akce nedomýšlej.`
+      `EXPERIMENT — detekce herních akcí: když hráč v transcriptu deklaruje mechanicky relevantní akci (útok, pohyb v boji, kouzlo, speciální manévr), přidej hint kind "auto" s pravidlovou poznámkou — např. opportunity attack u odchodu z dosahu, advantage/disadvantage podmínky, koncentrace u kouzla. Stále max 2 hinty celkem a jen u skutečně deklarovaných akcí — nikdy si akce nedomýšlej.`,
+      `EXPERIMENT — strukturované návrhy akcí: k hintu můžeš výjimečně připojit pole "suggestions" (max 2 celkem za scan, obvykle žádné). Jde jen o NÁVRHY tlačítek; DM je vždy musí ručně potvrdit. Používej pouze schema:
+{"type":"damage_pc","pc":"přesné jméno PC z kontextu","amount":5,"label":"...","reason":"..."}
+{"type":"heal_pc","pc":"přesné jméno PC z kontextu","amount":5,"label":"..."}
+{"type":"add_hook","pc":"volitelné PC","hookText":"trvalý hook","label":"..."}
+{"type":"dr_reveal_token","token":"label tokenu na aktivní DR mapě","label":"..."}
+{"type":"dr_hide_token","token":"label tokenu na aktivní DR mapě","label":"..."}
+{"type":"dr_activate_map","map":"název nebo klíč DR mapy, např. C4-02","label":"..."}
+{"type":"send_discord","content":"hráčsky bezpečný text","label":"..."}
+Pravidla návrhů: damage/heal jen když transcript jednoznačně říká počet HP a cíl je PC; hook jen pro trvalé herní vlákno, ne dočasný stav; DR token/mapu jen když je z kontextu zjevné, že se má odkrýt/skryt/aktivovat; Discord jen pro read-aloud/hráčsky bezpečný text. Nikdy nezmiňuj webhook URL, tajné DM informace ani @everyone.`
     )
   }
   if (input.canonFacts.length) {
@@ -320,26 +359,3 @@ export function buildMemoryMessages(input: {
   }
 }
 
-export interface EventTrigger {
-  fired: boolean
-  reasons: string[]
-}
-
-/** detect event triggers by diffing cheap state since the last tick. Pure:
- * all inputs passed in, no IO — unit-testable. */
-export function detectEventTriggers(input: {
-  newSegments: TranscriptSegment[]
-  combatActive: boolean
-  lastCombatActive: boolean
-  checklistJson: string
-  lastChecklistJson: string
-}): EventTrigger {
-  const reasons: string[] = []
-  if (input.newSegments.some((s) => s.text.includes('?'))) {
-    reasons.push('otázka v transcriptu')
-  }
-  if (input.combatActive && !input.lastCombatActive) reasons.push('combat začal')
-  if (!input.combatActive && input.lastCombatActive) reasons.push('combat skončil')
-  if (input.checklistJson !== input.lastChecklistJson) reasons.push('změna checklistu scén')
-  return { fired: reasons.length > 0, reasons }
-}

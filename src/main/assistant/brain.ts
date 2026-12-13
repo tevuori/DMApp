@@ -23,6 +23,7 @@ import {
 } from '../db'
 import type { AssistantHint, AssistantHintKind, ChatMessage } from '../../shared/types'
 import { buildHintMessages, HINT_KIND_DEFS, recentTranscriptWindow } from './prompts'
+import { emitAssistantHintCreated } from './hintEvents'
 
 type GetWindow = () => BrowserWindow | null
 
@@ -130,9 +131,13 @@ export async function generateHint(
         prompt_hint: promptHint ?? '',
         content: res.content,
         actions: JSON.stringify(res.actions ?? []),
+        suggestions_json: '[]',
         status: 'new',
         created_at: new Date().toISOString()
       } as AssistantHint)
+    // Emit immediately at the insertion point. Besides updating the panel this
+    // powers unread badges/toasts even when generation was started by hotkey.
+    emitAssistantHintCreated(getWindow, hint)
     return { ok: true, hint }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }

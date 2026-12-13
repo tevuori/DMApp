@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
-  AppSettings,
   CanonEvent,
   CanonFact,
   ContradictionResult,
@@ -20,25 +19,42 @@ import type {
   PartySnapshot,
   PcItem,
   PlayerCharacter,
+  SettingsSavePayload,
   AiApprovalRequest,
   AiWriteOperation,
   AssistantStatus,
-  TranscriptSegment
-,
+  TranscriptSegment,
   AssistantHint,
   AssistantHintKind,
-  AssistantHintStatus
-,
-  ContinuousState
-,
+  AssistantHintStatus,
+  AssistantHintCreatedEvent,
+  ContinuousState,
   TranscriptCorrection,
-  AssistantHealthItem} from '../shared/types'
+  AssistantHealthItem,
+  RulesIndexStatus,
+  RulesSearchResult
+} from '../shared/types'
+import type {
+  DrConnectionStatus,
+  DrFogMode,
+  DrFogOperationResult,
+  DrFogRectInput,
+  DrIpcResult,
+  DrMapDetail,
+  DrMapSummary,
+  DrMoveUnits,
+  DrShareImageRequest,
+  DrShareImageResult,
+  DrTokenPatch
+} from '../shared/dr'
 
 const api = {
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  saveSettings: (s: AppSettings & { apiKey?: string }) =>
+  saveSettings: (s: SettingsSavePayload) =>
     ipcRenderer.invoke('settings:save', s),
+  discordTest: (webhookUrl?: string) => ipcRenderer.invoke('discord:test', webhookUrl),
+  discordSend: (content: string) => ipcRenderer.invoke('discord:send', content),
   readFile: (rel: string) => ipcRenderer.invoke('fs:read', rel),
   writeFile: (rel: string, content: string) => ipcRenderer.invoke('fs:write', rel, content),
   appendFile: (rel: string, content: string) =>
@@ -94,6 +110,10 @@ const api = {
   searchLore: (campaign: string, query: string) =>
     ipcRenderer.invoke('lore:search', campaign, query),
   refreshLoreIndex: (campaign: string) => ipcRenderer.invoke('lore:refresh', campaign),
+  searchRules: (campaign: string, query: string, limit?: number): Promise<RulesSearchResult> =>
+    ipcRenderer.invoke('rules:search', campaign, query, limit),
+  rulesIndexStatus: (campaign: string): Promise<RulesIndexStatus> =>
+    ipcRenderer.invoke('rules:status', campaign),
   listEntities: (campaign: string) => ipcRenderer.invoke('entity:list', campaign),
   upsertEntity: (e: Omit<DbEntity, 'id'>) => ipcRenderer.invoke('entity:upsert', e),
   updateEntity: (
@@ -169,7 +189,7 @@ const api = {
     ipcRenderer.invoke('combat:loadActive', campaign, fileRel),
   getCombatEvents: (combatId: string, limit?: number): Promise<CombatEvent[]> =>
     ipcRenderer.invoke('combat:events', combatId, limit),
-  commitCombat: (commit: CombatCommit): Promise<boolean> =>
+  commitCombat: (commit: CombatCommit): Promise<CombatState> =>
     ipcRenderer.invoke('combat:commit', commit),
   deleteCombat: (combatId: string): Promise<boolean> =>
     ipcRenderer.invoke('combat:delete', combatId),
@@ -216,6 +236,9 @@ const api = {
     checklistJson: string
     elapsedMs: number
     runningSinceMs: number | null
+    currentSceneAnchor?: string | null
+    currentSceneStartedSec?: number | null
+    sceneStartsJson?: string
   }) => ipcRenderer.invoke('session:saveUiState', state),
   listDiceMacros: (campaign: string): Promise<DiceMacro[]> =>
     ipcRenderer.invoke('diceMacros:list', campaign),
@@ -232,6 +255,34 @@ const api = {
   ) => ipcRenderer.invoke('diceMacros:update', id, fields),
   deleteDiceMacro: (id: number) => ipcRenderer.invoke('diceMacros:delete', id),
   listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign),
+  // --- Dungeon Revealer live cockpit ---
+  drStatus: (): Promise<DrIpcResult<DrConnectionStatus>> => ipcRenderer.invoke('dr:status'),
+  drListMaps: (): Promise<DrIpcResult<DrMapSummary[]>> => ipcRenderer.invoke('dr:listMaps'),
+  drGetMap: (mapId: string): Promise<DrIpcResult<DrMapDetail>> => ipcRenderer.invoke('dr:getMap', mapId),
+  drGetActiveMap: (): Promise<DrIpcResult<DrMapDetail | null>> => ipcRenderer.invoke('dr:getActiveMap'),
+  drSetActiveMap: (mapId: string | null): Promise<DrIpcResult<{ activeMapId: string | null }>> =>
+    ipcRenderer.invoke('dr:setActiveMap', mapId),
+  drUpdateToken: (mapId: string, tokenId: string, patch: DrTokenPatch): Promise<DrIpcResult<DrMapDetail>> =>
+    ipcRenderer.invoke('dr:updateToken', mapId, tokenId, patch),
+  drMoveToken: (
+    mapId: string,
+    tokenId: string,
+    dx: number,
+    dy: number,
+    units: DrMoveUnits
+  ): Promise<DrIpcResult<DrMapDetail>> => ipcRenderer.invoke('dr:moveToken', mapId, tokenId, dx, dy, units),
+  drPing: (mapId: string, x: number, y: number): Promise<DrIpcResult<boolean>> =>
+    ipcRenderer.invoke('dr:ping', mapId, x, y),
+  drPingToken: (mapId: string, tokenId: string): Promise<DrIpcResult<boolean>> =>
+    ipcRenderer.invoke('dr:pingToken', mapId, tokenId),
+  drFogUniform: (mapId: string, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>> =>
+    ipcRenderer.invoke('dr:fogUniform', mapId, mode),
+  drFogSend: (mapId: string): Promise<DrIpcResult<DrFogOperationResult>> =>
+    ipcRenderer.invoke('dr:fogSend', mapId),
+  drFogRect: (mapId: string, rect: DrFogRectInput, mode: DrFogMode): Promise<DrIpcResult<DrFogOperationResult>> =>
+    ipcRenderer.invoke('dr:fogRect', mapId, rect, mode),
+  drUploadShareImage: (request: DrShareImageRequest): Promise<DrIpcResult<DrShareImageResult>> =>
+    ipcRenderer.invoke('dr:uploadShareImage', request),
   // --- AI assistant (continuous STT) ---
   assistantStart: (campaignId: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('assistant:start', campaignId),
@@ -272,6 +323,11 @@ const api = {
     const handler = (_e: unknown, hint: AssistantHint): void => cb(hint)
     ipcRenderer.on('assistant:hintNew', handler)
     return () => ipcRenderer.removeListener('assistant:hintNew', handler)
+  },
+  onAssistantHintCreated: (cb: (hint: AssistantHintCreatedEvent) => void) => {
+    const handler = (_e: unknown, hint: AssistantHintCreatedEvent): void => cb(hint)
+    ipcRenderer.on('assistant:hint-created', handler)
+    return () => ipcRenderer.removeListener('assistant:hint-created', handler)
   },
   onAssistantHintBusy: (cb: (busy: boolean) => void) => {
     const handler = (_e: unknown, busy: boolean): void => cb(busy)

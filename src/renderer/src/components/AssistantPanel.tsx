@@ -1,7 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
+import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, PlayerCharacter, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
+import type { AssistantActionSuggestion } from '../../../shared/assistantActions'
+import {
+  filterTranscriptSegments,
+  hasTranscriptBookmark,
+  highlightTextParts,
+  transcriptBookmarkData,
+  transcriptBookmarkText,
+  transcriptSearchMatchIds,
+  type TranscriptSourceFilter
+} from '../lib/assistantTranscript'
+import {
+  actionTypeIcon,
+  hintActionSuggestions,
+  resolveDrMapByTitle,
+  resolveDrTokenByLabel,
+  resolvePcByName
+} from '../lib/assistantActions'
 
 interface Props {
   campaignId: string | null
@@ -22,6 +39,7 @@ const HINT_LABEL: Record<string, string> = {
   npc: '🧑 NPC quicksheet',
   recap: '❓ Rekapitulace',
   advice: '💡 Rada',
+  custom: '💬 Vlastní hint',
   auto: '🤖 Auto'
 }
 
@@ -57,13 +75,27 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const [corrOpen, setCorrOpen] = useState(false)
   const [corrFrom, setCorrFrom] = useState('')
   const [corrTo, setCorrTo] = useState('')
+  const [refinement, setRefinement] = useState('')
+  const [transcriptQuery, setTranscriptQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState<TranscriptSourceFilter>('all')
+  const [matchCursor, setMatchCursor] = useState(-1)
+  const [bookmarkBusyId, setBookmarkBusyId] = useState<number | null>(null)
+  const [bookmarkedIds, setBookmarkedIds] = useState<ReadonlySet<number>>(new Set())
+  const [pcs, setPcs] = useState<PlayerCharacter[]>([])
+  const [actionBusy, setActionBusy] = useState<string | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
 
   // initial status + history
   useEffect(() => {
     window.api.assistantStatus().then(setStatus)
+    setTranscriptQuery('')
+    setSourceFilter('all')
+    setMatchCursor(-1)
+    setBookmarkedIds(new Set())
+    setPcs([])
     if (!campaignId) return
     setSegments([])
+    window.api.listPcs(campaignId).then(setPcs).catch(() => setPcs([]))
     window.api
       .assistantSegments(campaignId, { limit: 200 })
       .then((rows) => setSegments(rows.map((r) => ({ id: r.id, source: r.source, t0: r.t0, t1: r.t1, text: r.text, wall: r.wall || r.ts }))))
@@ -97,12 +129,45 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     }
   }, [])
 
-  // auto-scroll — only when following (user hasn't scrolled up)
+  const filteredSegments = useMemo(
+    () => filterTranscriptSegments(segments, sourceFilter),
+    [segments, sourceFilter]
+  )
+  const searchMatchIds = useMemo(
+    () => transcriptSearchMatchIds(filteredSegments, transcriptQuery),
+    [filteredSegments, transcriptQuery]
+  )
+  const searchMatchSet = useMemo(() => new Set(searchMatchIds), [searchMatchIds])
+
+  useEffect(() => {
+    setMatchCursor(-1)
+  }, [transcriptQuery, sourceFilter])
+
+  const scrollToMatch = (index: number): void => {
+    const id = searchMatchIds[index]
+    if (id === undefined) return
+    setMatchCursor(index)
+    setFollow(false)
+    // Wait one frame so a just-changed source filter can render the target row.
+    requestAnimationFrame(() => {
+      document.getElementById(`assistant-segment-${id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    })
+  }
+
+  const jumpTranscriptMatch = (direction: 1 | -1): void => {
+    if (!searchMatchIds.length) return
+    const next = matchCursor < 0
+      ? (direction === 1 ? 0 : searchMatchIds.length - 1)
+      : (matchCursor + direction + searchMatchIds.length) % searchMatchIds.length
+    scrollToMatch(next)
+  }
+
+  // auto-scroll — only when following (user hasn't scrolled up or jumped to a hit)
   useEffect(() => {
     if (follow && feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight
     }
-  }, [segments, follow])
+  }, [filteredSegments.length, follow])
 
   const onFeedScroll = (): void => {
     const el = feedRef.current
@@ -188,15 +253,29 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
 
   const requestHint = async (kind: AssistantHintKind): Promise<void> => {
     if (!campaignId || hintBusy) return
+    const promptHint = refinement.trim()
     setHintBusy(true)
     setNotice('')
-    const res = await window.api.assistantHint(campaignId, fileRel, kind)
-    if (!res.ok) {
+    const res = await window.api.assistantHint(campaignId, fileRel, kind, promptHint || undefined)
+    if (res.ok) {
+      // Consume the refinement only after a successful submit. If the DM kept
+      // typing during generation, do not delete the newer unfinished text.
+      if (promptHint) {
+        setRefinement((cur) => (cur.trim() === promptHint ? '' : cur))
+      }
+    } else {
       setNotice(`⚠ ${res.error ?? 'generování selhalo'}`)
-      setHintBusy(false)
+      // A refused concurrent request must not extinguish the busy indicator of
+      // the generation actually in flight; its assistant:hintBusy event will.
+      if (!res.busy) setHintBusy(false)
     }
     // success path: the hint arrives via the assistant:hintNew push event,
     // which clears hintBusy — single update path even for hotkey-triggered hints
+  }
+
+  const submitCustomHint = (): void => {
+    if (!refinement.trim() || hintBusy) return
+    void requestHint('custom')
   }
 
   const copyHint = async (hint: AssistantHint): Promise<void> => {
@@ -224,8 +303,199 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     setHints((prev) => prev.filter((h) => h.id !== hint.id))
   }
 
+  const sendHintToDiscord = async (hint: AssistantHint): Promise<void> => {
+    if (actionBusy) return
+    const key = `discord:${hint.id}`
+    setActionBusy(key)
+    setNotice('')
+    try {
+      const preview = hint.content.length > 700 ? `${hint.content.slice(0, 700)}…` : hint.content
+      if (!window.confirm(`Poslat tento text na Discord hráčům?\n\n${preview}`)) return
+      const res = await window.api.discordSend(hint.content)
+      setNotice(res.ok ? '📣 Text byl poslán na Discord.' : `⚠ Discord: ${res.error}`)
+    } catch (err) {
+      setNotice(`⚠ Discord zprávu se nepodařilo odeslat: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
+  const executeHintAction = async (
+    action: AssistantActionSuggestion,
+    key: string
+  ): Promise<void> => {
+    if (!campaignId || actionBusy) return
+    setActionBusy(key)
+    setNotice('')
+    try {
+      switch (action.type) {
+        case 'add_hook': {
+          const hookText = action.hookText ?? ''
+          if (!hookText) {
+            setNotice('⚠ Návrh hooku nemá text — ignorováno.')
+            return
+          }
+          const target = action.pc ? ` k PC „${action.pc}“` : ''
+          if (!window.confirm(`Zapsat hook${target}?\n\n${hookText}`)) return
+          await window.api.addHook(campaignId, action.pc ?? '', hookText)
+          setNotice('🪝 Hook byl zapsán mezi otevřené hooky.')
+          return
+        }
+        case 'damage_pc':
+        case 'heal_pc': {
+          const amount = action.amount ?? 0
+          const freshPcs = await window.api.listPcs(campaignId)
+          setPcs(freshPcs)
+          const resolution = resolvePcByName(freshPcs, action.pc)
+          if (!resolution.item) {
+            const names = resolution.matches.map((pc) => pc.name).join(', ')
+            setNotice(
+              resolution.status === 'ambiguous'
+                ? `⚠ PC „${action.pc}“ je nejednoznačné (${names}) — akce nebyla provedena.`
+                : `⚠ PC „${action.pc}“ se v družině nenašlo — akce nebyla provedena.`
+            )
+            return
+          }
+          const pc = resolution.item
+          const damage = action.type === 'damage_pc'
+          const verb = damage ? `Odebrat ${amount} HP` : `Přidat ${amount} HP`
+          const reason = action.reason ? `\n\nDůvod z hintu: ${action.reason}` : ''
+          if (!window.confirm(`${verb} postavě ${pc.name}?\nAktuálně ${pc.hp}/${pc.maxHp} HP.${reason}`)) return
+          const updated = damage
+            ? await window.api.damagePc(pc.id, amount)
+            : await window.api.healPc(pc.id, amount)
+          if (!updated) {
+            setNotice('⚠ PC zásah se nepodařilo zapsat.')
+            return
+          }
+          setPcs((prev) => prev.map((row) => (row.id === updated.id ? updated : row)))
+          setNotice(`${damage ? '⚔ Damage' : '✚ Léčení'} zapsáno: ${updated.name} má ${updated.hp}/${updated.maxHp} HP. Otevřené combaty synchronizuje DB.`)
+          return
+        }
+        case 'dr_reveal_token':
+        case 'dr_hide_token': {
+          const activeRes = await window.api.drGetActiveMap()
+          if (!activeRes.ok) {
+            setNotice(`⚠ DR aktivní mapu nejde načíst: ${activeRes.error}`)
+            return
+          }
+          if (!activeRes.data) {
+            setNotice('⚠ V Dungeon Revealeru není aktivní žádná mapa — token akce nebyla provedena.')
+            return
+          }
+          const map = activeRes.data
+          const resolution = resolveDrTokenByLabel(map.tokens, action.token)
+          if (!resolution.item) {
+            const labels = resolution.matches.map((token) => token.label).join(', ')
+            setNotice(
+              resolution.status === 'ambiguous'
+                ? `⚠ Token „${action.token}“ je na mapě nejednoznačný (${labels}) — akce nebyla provedena.`
+                : `⚠ Token „${action.token}“ se na aktivní mapě „${map.title}“ nenašel.`
+            )
+            return
+          }
+          const token = resolution.item
+          const visible = action.type === 'dr_reveal_token'
+          if (token.isVisibleForPlayers === visible) {
+            setNotice(`Token „${token.label}“ už je ${visible ? 'odkrytý' : 'skrytý'}.`)
+            return
+          }
+          const verb = visible ? 'Odkrýt' : 'Skrýt'
+          const reason = action.reason ? `\n\nDůvod z hintu: ${action.reason}` : ''
+          if (!window.confirm(`${verb} token „${token.label}“ hráčům na mapě „${map.title}“?${reason}`)) return
+          const updated = await window.api.drUpdateToken(map.id, token.id, { isVisibleForPlayers: visible })
+          setNotice(
+            updated.ok
+              ? `${visible ? '👁 Token odkryt' : '🫥 Token skryt'}: ${token.label} na mapě ${map.title}.`
+              : `⚠ DR token akce selhala: ${updated.error}`
+          )
+          return
+        }
+        case 'dr_activate_map': {
+          const listRes = await window.api.drListMaps()
+          if (!listRes.ok) {
+            setNotice(`⚠ DR seznam map nejde načíst: ${listRes.error}`)
+            return
+          }
+          const resolution = resolveDrMapByTitle(listRes.data, action.map)
+          if (!resolution.item) {
+            const titles = resolution.matches.map((map) => map.title).join(', ')
+            setNotice(
+              resolution.status === 'ambiguous'
+                ? `⚠ Mapa „${action.map}“ je nejednoznačná (${titles}) — nebyla aktivována.`
+                : `⚠ Mapu „${action.map}“ se v Dungeon Revealeru nepodařilo najít.`
+            )
+            return
+          }
+          const map = resolution.item
+          if (map.isActive) {
+            setNotice(`Mapa „${map.title}“ už je aktivní.`)
+            return
+          }
+          const reason = action.reason ? `\n\nDůvod z hintu: ${action.reason}` : ''
+          if (!window.confirm(`Aktivovat mapu „${map.title}“ pro hráče v Dungeon Revealeru?${reason}`)) return
+          const result = await window.api.drSetActiveMap(map.id)
+          setNotice(result.ok ? `🗺 Mapa aktivována: ${map.title}.` : `⚠ Aktivace mapy selhala: ${result.error}`)
+          return
+        }
+        case 'send_discord': {
+          const content = action.content ?? ''
+          if (!content) {
+            setNotice('⚠ Discord návrh nemá text — ignorován.')
+            return
+          }
+          const preview = content.length > 700 ? `${content.slice(0, 700)}…` : content
+          if (!window.confirm(`Poslat na Discord hráčům?\n\n${preview}`)) return
+          const res = await window.api.discordSend(content)
+          setNotice(res.ok ? '📣 Navržený text byl poslán na Discord.' : `⚠ Discord: ${res.error}`)
+          return
+        }
+      }
+    } catch (err) {
+      setNotice(`⚠ Akci se nepodařilo provést: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
+  const bookmarkSegment = async (segment: LiveSegment): Promise<void> => {
+    if (!campaignId || bookmarkBusyId !== null) return
+    setBookmarkBusyId(segment.id)
+    setNotice('')
+    try {
+      const active = await window.api.getActiveSession()
+      if (!active || active.campaign !== campaignId) {
+        setNotice('⚠ Záložka do logu vyžaduje běžící session této kampaně.')
+        return
+      }
+      const existingEvents = await window.api.listSessionEvents(active.id)
+      if (hasTranscriptBookmark(existingEvents, segment.id)) {
+        setBookmarkedIds((prev) => new Set(prev).add(segment.id))
+        setNotice('Tento úsek už je v live session logu.')
+        return
+      }
+      const res = await window.api.addSessionEvent(
+        active.id,
+        'note',
+        transcriptBookmarkText(segment, fmtWall(segment.wall)),
+        transcriptBookmarkData(segment)
+      )
+      if (res.ok) {
+        setBookmarkedIds((prev) => new Set(prev).add(segment.id))
+        setNotice('🔖 Zapsáno do live session logu.')
+      } else {
+        setNotice(`⚠ ${res.error}`)
+      }
+    } catch (err) {
+      setNotice(`⚠ Záložku se nepodařilo zapsat: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBookmarkBusyId(null)
+    }
+  }
+
   const running = status?.state === 'ready' || status?.state === 'starting'
   const visibleHints = [...hints].reverse() // newest first
+  const activeMatchId = matchCursor >= 0 ? searchMatchIds[matchCursor] : undefined
 
   return (
     <div className="assistant-panel">
@@ -282,6 +552,34 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       )}
       {!campaignId && <p className="muted">Otevři kampaň, aby šlo poslouchání spustit.</p>}
       {campaignId && (
+        <div className="assistant-refine">
+          <textarea
+            rows={2}
+            value={refinement}
+            aria-label="Upřesnění AI hintu"
+            placeholder="Upřesni / co řešit… Enter = vlastní hint, quick akce ho použijí jako kontext"
+            onChange={(e) => setRefinement(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submitCustomHint()
+              } else if (e.key === 'Escape' && refinement) {
+                setRefinement('')
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="assistant-refine-submit"
+            title="Vygenerovat vlastní hint z napsaného upřesnění"
+            disabled={hintBusy || !refinement.trim()}
+            onClick={submitCustomHint}
+          >
+            {hintBusy ? '…' : '💬 Hint'}
+          </button>
+        </div>
+      )}
+      {campaignId && (
         <div className="assistant-actions">
           {QUICK_ACTIONS.map((q) => (
             <button
@@ -310,13 +608,25 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
             🤖 kontinuální: {continuous.enabled ? 'zap' : 'vyp'}
           </button>
           {continuous.enabled && (
-            <span className="assistant-cont-stats muted" title={continuous.memorySummary ? `Paměť session:\n${continuous.memorySummary}` : 'Paměť session zatím prázdná'}>
-              {continuous.running
-                ? `▶ ${continuous.ticks} scanů`
-                : `⏸ ${continuous.reason}`}
-              {' · '}{(continuous.budgetUsed / 1000).toFixed(1)}k/{Math.round(continuous.budgetCap / 1000)}k tok
-              {continuous.memoryChars > 0 && ` · 🧠 ${(continuous.memoryChars / 1000).toFixed(1)}k`}
-            </span>
+            <>
+              <span className="assistant-cont-stats muted">
+                {continuous.running
+                  ? `▶ ${continuous.ticks} scanů`
+                  : `⏸ ${continuous.reason}`}
+                {' · '}{(continuous.budgetUsed / 1000).toFixed(1)}k/{Math.round(continuous.budgetCap / 1000)}k tok
+                {continuous.memoryChars > 0 && ` · 🧠 ${(continuous.memoryChars / 1000).toFixed(1)}k`}
+              </span>
+              <details className="assistant-memory">
+                <summary>
+                  🧠 paměť session {continuous.memoryChars > 0 ? `(${(continuous.memoryChars / 1000).toFixed(1)}k znaků)` : '(zatím prázdná)'}
+                </summary>
+                <div className="assistant-memory-body">
+                  {continuous.memorySummary
+                    ? continuous.memorySummary
+                    : 'Asistent zatím nemá kondenzovanou paměť — vytvoří se po několika scanů z transcriptu.'}
+                </div>
+              </details>
+            </>
           )}
         </div>
       )}
@@ -376,12 +686,22 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       )}
       {visibleHints.length > 0 && (
         <div className="assistant-hints">
-          {visibleHints.map((h) => (
+          {visibleHints.map((h) => {
+            const suggestions = hintActionSuggestions(h)
+            return (
             <div key={h.id} className={`assistant-hint assistant-hint-${h.status}`}>
               <div className="assistant-hint-head">
                 <span className="assistant-hint-kind">{HINT_LABEL[h.kind] ?? h.kind}</span>
                 <span className="assistant-hint-time muted">{fmtWall(h.created_at)}</span>
                 <span className="assistant-hint-btns">
+                  <button
+                    type="button"
+                    title="Poslat hint/read-aloud na Discord hráčům (s potvrzením)"
+                    disabled={actionBusy !== null}
+                    onClick={() => void sendHintToDiscord(h)}
+                  >
+                    📣
+                  </button>
                   <button type="button" title="Kopírovat do schránky" onClick={() => copyHint(h)}>
                     📋
                   </button>
@@ -401,10 +721,77 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
               <div className="assistant-hint-body markdown-body">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{h.content}</ReactMarkdown>
               </div>
+              {suggestions.length > 0 && (
+                <div className="assistant-suggestions" aria-label="Navržené akce k potvrzení">
+                  {suggestions.map((action, index) => {
+                    const key = `${h.id}:${index}`
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="assistant-suggestion"
+                        title={`${action.reason ? `${action.reason}\n` : ''}Akce se nikdy neprovede automaticky — nejdřív ji potvrdíš.`}
+                        disabled={actionBusy !== null}
+                        onClick={() => void executeHintAction(action, key)}
+                      >
+                        {actionBusy === key ? '…' : actionTypeIcon(action.type)} {action.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
+      <div className="assistant-transcript-tools">
+        <div className="assistant-search-row">
+          <input
+            value={transcriptQuery}
+            aria-label="Hledat v transcriptu"
+            placeholder="Hledat v transcriptu…"
+            onChange={(e) => setTranscriptQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                jumpTranscriptMatch(e.shiftKey ? -1 : 1)
+              } else if (e.key === 'Escape' && transcriptQuery) {
+                setTranscriptQuery('')
+              }
+            }}
+          />
+          <span className={`assistant-search-count ${transcriptQuery && !searchMatchIds.length ? 'no-hit' : ''}`}>
+            {transcriptQuery
+              ? searchMatchIds.length
+                ? `${searchMatchIds.length} shod`
+                : 'bez shody'
+              : ''}
+          </span>
+          <button type="button" title="Předchozí výsledek (Shift+Enter)" disabled={!searchMatchIds.length} onClick={() => jumpTranscriptMatch(-1)}>
+            ↑
+          </button>
+          <button type="button" title="Další výsledek (Enter)" disabled={!searchMatchIds.length} onClick={() => jumpTranscriptMatch(1)}>
+            ↓
+          </button>
+        </div>
+        <div className="assistant-filter-row" aria-label="Filtr kanálu transcriptu">
+          {([
+            ['all', 'Vše'],
+            ['mic', '🎤 DM'],
+            ['sys', '🔊 hráči']
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={sourceFilter === value ? 'active' : ''}
+              onClick={() => setSourceFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="assistant-feed" ref={feedRef} onScroll={onFeedScroll}>
         {segments.length === 0 && (
           <p className="muted assistant-empty">
@@ -412,11 +799,31 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
             (🎤 ty) a systémového zvuku (🔊 hráči na Discordu, hudba…).
           </p>
         )}
-        {segments.map((s) => (
-          <div key={s.id} className={`assistant-seg assistant-seg-${s.source}`}>
+        {segments.length > 0 && filteredSegments.length === 0 && (
+          <p className="muted assistant-empty">Pro zvolený kanál zatím nic není.</p>
+        )}
+        {filteredSegments.map((s) => (
+          <div
+            key={s.id}
+            id={`assistant-segment-${s.id}`}
+            className={`assistant-seg assistant-seg-${s.source} ${searchMatchSet.has(s.id) ? 'search-hit' : ''} ${activeMatchId === s.id ? 'search-current' : ''}`}
+          >
             <span className="assistant-seg-icon">{s.source === 'mic' ? '🎤' : '🔊'}</span>
             <span className="assistant-seg-time">{fmtWall(s.wall)}</span>
-            <span className="assistant-seg-text">{s.text}</span>
+            <span className="assistant-seg-text">
+              {highlightTextParts(s.text, transcriptQuery).map((part, i) =>
+                part.match ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>
+              )}
+            </span>
+            <button
+              type="button"
+              className="assistant-bookmark"
+              title={bookmarkedIds.has(s.id) ? 'Už zapsáno v live session logu' : 'Zapsat tento úsek jako poznámku do live session logu'}
+              disabled={bookmarkBusyId === s.id || bookmarkedIds.has(s.id)}
+              onClick={() => void bookmarkSegment(s)}
+            >
+              {bookmarkBusyId === s.id ? '…' : bookmarkedIds.has(s.id) ? '✓' : '🔖'}
+            </button>
           </div>
         ))}
       </div>

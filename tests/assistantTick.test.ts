@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {
   buildMemoryMessages,
   buildTickMessages,
-  detectEventTriggers,
   parseTickResponse
 } from '../src/main/assistant/prompts.js'
+import { classifyTranscriptTrigger, detectEventTriggers } from '../src/main/assistant/triggers.js'
 import type { TranscriptSegment } from '../src/shared/types.js'
 
 function seg(id: number, text: string, source: 'mic' | 'sys' = 'sys'): TranscriptSegment {
@@ -21,6 +21,65 @@ test('parseTickResponse parses clean strict JSON', () => {
   assert.equal(out.hints[0].kind, 'advice')
   assert.deepEqual(out.canonFacts, ['Kapitán Mirek — nabídl 50 zlatých za karavanu'])
   assert.deepEqual(out.npcs, [{ name: 'Mirek', role: 'kapitán' }])
+})
+
+test('parseTickResponse validates action suggestions and caps them across hints', () => {
+  const out = parseTickResponse(
+    JSON.stringify({
+      hints: [
+        {
+          kind: 'auto',
+          content: 'Ikki dostal zásah za 5.',
+          suggestions: [
+            { type: 'damage_pc', pc: 'Ikki Peeky', amount: '5', label: 'Zraň Ikki', reason: 'Hráč hlásil 5 damage' },
+            { type: 'damage_pc', pc: 'Ikki Peeky', amount: 0, label: 'invalid amount dropped' }
+          ]
+        },
+        {
+          kind: 'auto',
+          content: 'Skrytý kobold vystoupil ze stínu.',
+          suggestions: [
+            { type: 'dr_reveal_token', token: 'Kobold 2', label: 'Odkrýt kobolda' },
+            { type: 'send_discord', content: 'Ze stínu vystupuje kobold s tasenou čepelí.', label: 'Poslat read-aloud' }
+          ]
+        }
+      ],
+      canonFacts: [],
+      npcs: []
+    })
+  )
+  assert.ok(out)
+  assert.equal(out.hints.length, 2)
+  assert.deepEqual(out.hints[0].suggestions, [
+    { type: 'damage_pc', pc: 'Ikki Peeky', amount: 5, label: 'Zraň Ikki', reason: 'Hráč hlásil 5 damage' }
+  ])
+  // global budget is two suggestions per scan, so only one survives in the second hint
+  assert.deepEqual(out.hints[1].suggestions, [
+    { type: 'dr_reveal_token', token: 'Kobold 2', label: 'Odkrýt kobolda' }
+  ])
+})
+
+test('parseTickResponse drops unknown or untargeted action suggestions', () => {
+  const out = parseTickResponse(
+    JSON.stringify({
+      hints: [{
+        kind: 'auto',
+        content: 'nejistý návrh',
+        suggestions: [
+          { type: 'delete_everything', pc: 'Ikki' },
+          { type: 'damage_pc', amount: 5 },
+          { type: 'dr_reveal_token', label: 'Odkrýt něco neurčitého' },
+          { type: 'send_discord', content: 'ahoj hráčům' }
+        ]
+      }],
+      canonFacts: [],
+      npcs: []
+    })
+  )
+  assert.ok(out)
+  assert.deepEqual(out.hints[0].suggestions, [
+    { type: 'send_discord', content: 'ahoj hráčům', label: 'Poslat na Discord' }
+  ])
 })
 
 test('parseTickResponse tolerates markdown fences and surrounding prose', () => {
@@ -96,7 +155,7 @@ test('detectEventTriggers fires on combat transitions both ways', () => {
 
 test('detectEventTriggers fires on checklist change and combines reasons', () => {
   const t = detectEventTriggers({
-    newSegments: [seg(1, 'je tam?')],
+    newSegments: [seg(1, 'je tam něco nebezpečného?')],
     combatActive: true, lastCombatActive: false,
     checklistJson: '{"a":true}', lastChecklistJson: '{"a":false}'
   })
@@ -110,6 +169,55 @@ test('detectEventTriggers quiet when nothing changed', () => {
   })
   assert.equal(t.fired, false)
   assert.deepEqual(t.reasons, [])
+})
+
+test('classifyTranscriptTrigger accepts meaningful player questions even without final punctuation', () => {
+  assert.deepEqual(classifyTranscriptTrigger('Tak co je asi za těma dveřma', 'sys'), ['otázka v transcriptu'])
+  assert.deepEqual(classifyTranscriptTrigger('Vidím něco ve stínu?', 'sys'), ['otázka v transcriptu'])
+})
+
+test('classifyTranscriptTrigger ignores backchannels and ordinary DM questions to players', () => {
+  assert.deepEqual(classifyTranscriptTrigger('jo?', 'sys'), [])
+  assert.deepEqual(classifyTranscriptTrigger('hm', 'sys'), [])
+  assert.deepEqual(classifyTranscriptTrigger('Co děláte teď?', 'mic'), [])
+  // …but a DM explicitly thinking aloud at the assistant still counts
+  assert.deepEqual(classifyTranscriptTrigger('Nevím, co teď udělat?', 'mic'), ['otázka v transcriptu'])
+})
+
+test('classifyTranscriptTrigger detects explicit waiting on the DM', () => {
+  const reasons = classifyTranscriptTrigger('Čekáme na tebe, co říká kapitán?', 'sys')
+  assert.ok(reasons.includes('explicitní čekání na DM'))
+  assert.ok(reasons.includes('otázka v transcriptu'))
+  assert.deepEqual(classifyTranscriptTrigger('Tak co teď?', 'sys'), ['explicitní čekání na DM'])
+})
+
+test('classifyTranscriptTrigger detects rules, monster, loot, map and initiative needs', () => {
+  assert.ok(classifyTranscriptTrigger('Jak funguje opportunity attack, když odejdu z dosahu?', 'sys').includes('pravidlová nejasnost'))
+  assert.ok(classifyTranscriptTrigger('Můžeš najít nějaký statblock pro goblin šéfa?', 'sys').includes('monstrum/statblock'))
+  assert.ok(classifyTranscriptTrigger('Prohledáváme těla, co je na nich za loot?', 'sys').includes('loot/poklad'))
+  assert.ok(classifyTranscriptTrigger('Ukaž nám prosím mapu jeskyně', 'sys').includes('mapa/prostor'))
+  assert.ok(classifyTranscriptTrigger('Hoďte si iniciativu, jedeme do souboje', 'sys').includes('iniciativa/souboj'))
+})
+
+test('classifyTranscriptTrigger does not fire on ordinary narration with similar vocabulary', () => {
+  assert.deepEqual(classifyTranscriptTrigger('Zabiju goblina mečem a pokračuju dál', 'sys'), [])
+  assert.deepEqual(classifyTranscriptTrigger('Použiju kouzlo a odejdu', 'sys'), [])
+  assert.deepEqual(classifyTranscriptTrigger('Mám mapu v ruce', 'sys'), [])
+  assert.deepEqual(classifyTranscriptTrigger('Poklad je náš', 'sys'), [])
+  assert.deepEqual(classifyTranscriptTrigger('prostě řeč bez otázky', 'sys'), [])
+})
+
+test('detectEventTriggers combines multiple deterministic transcript reasons once', () => {
+  const t = detectEventTriggers({
+    newSegments: [
+      seg(1, 'Jak funguje koncentrace?', 'sys'),
+      seg(2, 'A můžeš najít statblock toho šéfa?', 'sys'),
+      seg(3, 'Ještě jednou jak funguje koncentrace?', 'sys')
+    ],
+    combatActive: false, lastCombatActive: false, checklistJson: 'x', lastChecklistJson: 'x'
+  })
+  assert.equal(t.fired, true)
+  assert.deepEqual(t.reasons, ['otázka v transcriptu', 'pravidlová nejasnost', 'monstrum/statblock'])
 })
 
 test('buildTickMessages includes memory, trigger and strict-JSON rules', () => {
@@ -129,6 +237,25 @@ test('buildTickMessages includes memory, trigger and strict-JSON rules', () => {
   assert.match(system, /Herenova říše je uzavřená/)
   assert.match(user, /kolik chceš za průvodce\?/)
   assert.match(user, /TRIGGER scanu: otázka v transcriptu/)
+  assert.doesNotMatch(system, /strukturované návrhy akcí/)
+})
+
+test('buildTickMessages exposes conservative structured action schema only in experiment mode', () => {
+  const { system } = buildTickMessages({
+    memory: '',
+    newTranscript: [seg(1, 'dostal jsem za pět')],
+    trigger: 'combat začal',
+    canonFacts: [],
+    pcs: [],
+    combat: null,
+    hooks: [],
+    experimentActions: true
+  })
+  assert.match(system, /strukturované návrhy akcí/)
+  assert.match(system, /DM je vždy musí ručně potvrdit/)
+  assert.match(system, /damage\/heal jen když transcript jednoznačně říká počet HP/)
+  assert.match(system, /dr_reveal_token/)
+  assert.match(system, /send_discord/)
 })
 
 test('buildTickMessages notes empty transcript for event-only scans', () => {

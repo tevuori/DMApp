@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
 import { basename } from 'path'
 import { getSettings } from './settings'
+import { drFetch } from './drHttp'
 
 export interface DrTokenSpec {
   x: number
@@ -34,14 +35,14 @@ class DrClient {
   constructor(private baseUrl: string, private password: string) {}
 
   private async postPacket(body: string): Promise<void> {
-    const res = await fetch(this.sidUrl, { method: 'POST', body, headers: { 'Content-Type': 'text/plain;charset=UTF-8' } })
+    const res = await drFetch(this.sidUrl, { method: 'POST', body, headers: { 'Content-Type': 'text/plain;charset=UTF-8' } })
     if (!res.ok) throw new Error(`socket.io POST HTTP ${res.status}`)
   }
 
   private async poll(): Promise<PacketEvent[]> {
     const out: PacketEvent[] = []
     try {
-      const res = await fetch(this.sidUrl)
+      const res = await drFetch(this.sidUrl)
       if (!res.ok) return out
       for (const packet of (await res.text()).split('\x1e')) {
         if (!packet) continue
@@ -57,7 +58,7 @@ class DrClient {
 
   async connect(): Promise<void> {
     const sio = `${this.baseUrl}/api/socket.io/?EIO=4&transport=polling`
-    const res = await fetch(sio)
+    const res = await drFetch(sio)
     if (!res.ok) throw new Error(`Dungeon Revealer socket HTTP ${res.status}`)
     const body = await res.text()
     this.sid = JSON.parse(body.slice(body.indexOf('{'))).sid
@@ -95,28 +96,28 @@ class DrClient {
   headers(): Record<string, string> { return { Authorization: `Bearer ${this.password}` } }
 
   async listMaps(): Promise<Record<string, unknown>[]> {
-    const res = await fetch(`${this.baseUrl}/api/map`, { headers: this.headers() })
+    const res = await drFetch(`${this.baseUrl}/api/map`, { headers: this.headers() })
     if (!res.ok) throw new Error(`DR /api/map HTTP ${res.status}`)
     return ((await res.json()) as { data: { maps: Record<string, unknown>[] } }).data.maps
   }
   async getMap(id: string): Promise<Record<string, unknown>> {
-    const res = await fetch(`${this.baseUrl}/api/map/${id}`, { headers: this.headers() })
+    const res = await drFetch(`${this.baseUrl}/api/map/${id}`, { headers: this.headers() })
     if (!res.ok) throw new Error(`DR get map HTTP ${res.status}`)
     return ((await res.json()) as { data: Record<string, unknown> }).data
   }
   async patchMap(id: string, payload: Record<string, unknown>): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/map/${id}`, { method: 'PATCH', headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    const res = await drFetch(`${this.baseUrl}/api/map/${id}`, { method: 'PATCH', headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
     if (!res.ok) throw new Error(`DR patch map HTTP ${res.status}`)
   }
   async putUpload(url: string, data: Buffer): Promise<void> {
     const full = url.startsWith('/') ? this.baseUrl + url : url
-    const res = await fetch(full, { method: 'PUT', body: new Uint8Array(data), headers: { 'Content-Type': 'image/png' } })
+    const res = await drFetch(full, { method: 'PUT', body: new Uint8Array(data), headers: { 'Content-Type': 'image/png' } })
     if (!res.ok) throw new Error(`DR upload HTTP ${res.status}`)
   }
   async replaceMapImage(mapId: string, data: Buffer): Promise<void> {
     const fd = new FormData()
     fd.set('image', new Blob([new Uint8Array(data)], { type: 'image/png' }), 'map.png')
-    const res = await fetch(`${this.baseUrl}/api/map/${mapId}/map`, { method: 'POST', headers: this.headers(), body: fd })
+    const res = await drFetch(`${this.baseUrl}/api/map/${mapId}/map`, { method: 'POST', headers: this.headers(), body: fd })
     if (!res.ok) throw new Error(`DR map image upload HTTP ${res.status}`)
   }
 }

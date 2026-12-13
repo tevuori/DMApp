@@ -14,6 +14,8 @@ function blankPc(campaign: string, name: string, over: Record<string, unknown> =
     ac: 16,
     maxHp: 24,
     hp: 24,
+    dexMod: 2,
+    dataJson: '{}',
     percBonus: 4,
     insBonus: 2,
     invBonus: 0,

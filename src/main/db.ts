@@ -2,12 +2,14 @@ import { app } from 'electron'
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
+import { createHash } from 'crypto'
 import type {
   CanonEvent,
   CanonFact,
   CombatCommit,
   CombatEvent,
   CombatState,
+  Combatant,
   DbEntity,
   EncounterPreset,
   EncounterPresetEntry,
@@ -29,6 +31,7 @@ import type {
   AssistantHint, AssistantHintStatus, TranscriptSegment
 } from '../shared/types'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
+import { serializeAssistantActionSuggestions } from '../shared/assistantActions'
 
 /** diacritic/case-insensitive fold for Czech text matching */
 export function foldText(s: string): string {
@@ -155,6 +158,7 @@ export function getDb(): Database.Database {
     );
     CREATE TABLE IF NOT EXISTS combat_event (
       id INTEGER PRIMARY KEY,
+      client_id TEXT NOT NULL DEFAULT '',
       combat_id TEXT NOT NULL REFERENCES combat(id) ON DELETE CASCADE,
       campaign TEXT NOT NULL,
       file_rel TEXT NOT NULL DEFAULT '',
@@ -168,6 +172,8 @@ export function getDb(): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS combat_lookup ON combat(campaign, file_rel, status, updated_at);
     CREATE INDEX IF NOT EXISTS combat_event_lookup ON combat_event(combat_id, id);
+    -- combat_event_client_idx is intentionally created by migrateCombatEventClientId():
+    -- legacy databases only gain client_id after the migration runs.
     CREATE TABLE IF NOT EXISTS encounter_preset (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -202,7 +208,10 @@ export function getDb(): Database.Database {
         'npc_status',
         'pc_damage',
         'pc_heal',
-        'pc_condition'
+        'pc_condition',
+        'combat_start',
+        'combat_end',
+        'combat_event'
       )),
       text TEXT NOT NULL,
       data TEXT DEFAULT '{}',
@@ -245,6 +254,7 @@ export function getDb(): Database.Database {
       prompt_hint TEXT DEFAULT '',
       content TEXT NOT NULL,
       actions TEXT DEFAULT '[]',
+      suggestions_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','accepted','dismissed')),
       created_at TEXT DEFAULT (datetime('now'))
     );
@@ -269,6 +279,12 @@ export function getDb(): Database.Database {
       last_segment_id INTEGER DEFAULT 0,
       updated_at TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS assistant_scan_state (
+      session_id INTEGER PRIMARY KEY REFERENCES session_run(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      last_segment_id INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS pc (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
@@ -279,6 +295,8 @@ export function getDb(): Database.Database {
       ac INTEGER DEFAULT 10,
       max_hp INTEGER DEFAULT 1,
       hp INTEGER DEFAULT 1,
+      dex_mod INTEGER NOT NULL DEFAULT 0,
+      data_json TEXT NOT NULL DEFAULT '{}',
       perc_bonus INTEGER DEFAULT 0,
       ins_bonus INTEGER DEFAULT 0,
       inv_bonus INTEGER DEFAULT 0,
@@ -328,12 +346,49 @@ export function getDb(): Database.Database {
       campaign UNINDEXED,
       tokenize = 'unicode61 remove_diacritics 2'
     );
+    CREATE TABLE IF NOT EXISTS rules_doc (
+      rel TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK(kind IN ('markdown','pdf')),
+      owner_campaign TEXT NOT NULL,
+      rule_like INTEGER NOT NULL DEFAULT 0,
+      mtime INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ok',
+      error TEXT DEFAULT '',
+      format_version INTEGER NOT NULL DEFAULT 0,
+      indexed_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS rules_doc_kind_status_idx ON rules_doc(kind, status);
+    CREATE VIRTUAL TABLE IF NOT EXISTS rules_fts USING fts5(
+      text,
+      heading,
+      file UNINDEXED,
+      line_start UNINDEXED,
+      line_end UNINDEXED,
+      page UNINDEXED,
+      kind UNINDEXED,
+      owner_campaign UNINDEXED,
+      rule_like UNINDEXED,
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TABLE IF NOT EXISTS rules_pdf_cache (
+      rel TEXT PRIMARY KEY,
+      mtime INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      pages INTEGER NOT NULL DEFAULT 0,
+      converter_version TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS session_ui_state (
       campaign TEXT NOT NULL,
       file_rel TEXT NOT NULL,
       checklist_json TEXT NOT NULL DEFAULT '{}',
       elapsed_ms INTEGER NOT NULL DEFAULT 0,
       running_since_ms INTEGER,
+      current_scene_anchor TEXT,
+      current_scene_started_sec INTEGER,
+      scene_starts_json TEXT NOT NULL DEFAULT '{}',
       updated_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (campaign, file_rel)
     );
@@ -393,6 +448,7 @@ export function getDb(): Database.Database {
     `)
   }
   migrateCanonPc(db)
+  migrateSessionUiState(db)
   // migrate existing NPC rows into the generalized entity table (one-off,
   // INSERT OR IGNORE is idempotent) — npc table stays the primary NPC store,
   // entity rows mirror it for unified alias/mention/highlight matching
@@ -404,6 +460,19 @@ export function getDb(): Database.Database {
   const aiOpColumns = db.prepare('PRAGMA table_info(ai_write_op)').all() as { name: string }[]
   if (!aiOpColumns.some((c) => c.name === 'snapshots_expired')) {
     db.exec('ALTER TABLE ai_write_op ADD COLUMN snapshots_expired INTEGER DEFAULT 0')
+  }
+  migratePcColumns(db)
+  migrateCombatEventClientId(db)
+  migrateSessionEventKinds(db)
+  const assistantHintColumns = db.prepare('PRAGMA table_info(assistant_hint)').all() as { name: string }[]
+  if (!assistantHintColumns.some((c) => c.name === 'suggestions_json')) {
+    db.exec("ALTER TABLE assistant_hint ADD COLUMN suggestions_json TEXT NOT NULL DEFAULT '[]'")
+  }
+  // rules_doc.format_version invalidates indexed chunks when extraction or
+  // chunking semantics change, independently of file mtime/size.
+  const rulesDocColumns = db.prepare('PRAGMA table_info(rules_doc)').all() as { name: string }[]
+  if (!rulesDocColumns.some((c) => c.name === 'format_version')) {
+    db.exec('ALTER TABLE rules_doc ADD COLUMN format_version INTEGER NOT NULL DEFAULT 0')
   }
   return db
 }
@@ -420,6 +489,193 @@ function migrateCanonPc(database: Database.Database): void {
   if (!cols.some((c) => c.name === 'pc')) {
     database.exec("ALTER TABLE canon_fact ADD COLUMN pc TEXT DEFAULT ''")
   }
+}
+
+/**
+ * Older session_ui_state rows only had checklist_json + timer columns. Add the
+ * current-scene/exact-start columns in place. Scene starts deliberately live in
+ * their own column so checklist_json remains the legacy anchor→seconds object.
+ * The column checks make the migration safe to run on every app start.
+ */
+function migrateSessionUiState(database: Database.Database): void {
+  const cols = getDbCols(database, 'session_ui_state')
+  if (!cols.includes('current_scene_anchor')) {
+    database.exec('ALTER TABLE session_ui_state ADD COLUMN current_scene_anchor TEXT')
+  }
+  if (!cols.includes('current_scene_started_sec')) {
+    database.exec('ALTER TABLE session_ui_state ADD COLUMN current_scene_started_sec INTEGER')
+  }
+  if (!cols.includes('scene_starts_json')) {
+    database.exec("ALTER TABLE session_ui_state ADD COLUMN scene_starts_json TEXT NOT NULL DEFAULT '{}'")
+  }
+}
+
+interface TableColumnInfo {
+  name: string
+  type: string
+  notnull: number
+  dflt_value: string | null
+}
+
+function tableColumnInfo(database: Database.Database, table: string): TableColumnInfo[] {
+  return database.prepare(`PRAGMA table_info(${table})`).all() as TableColumnInfo[]
+}
+
+function normalizedDefault(value: string | null): string {
+  const trimmed = (value ?? '').trim()
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+function columnMatches(
+  col: TableColumnInfo | undefined,
+  type: string,
+  notNull: boolean,
+  defaultValue: string
+): boolean {
+  return (
+    !!col &&
+    col.type.toUpperCase() === type.toUpperCase() &&
+    !!col.notnull === notNull &&
+    normalizedDefault(col.dflt_value) === defaultValue
+  )
+}
+
+/**
+ * SQLite table rebuild used by migrations that cannot be expressed as ALTER
+ * TABLE ADD COLUMN. Foreign keys must be disabled outside the transaction;
+ * otherwise dropping the old parent table would cascade into child rows.
+ */
+function rebuildTable(database: Database.Database, statements: string[]): void {
+  database.exec('PRAGMA foreign_keys = OFF')
+  let began = false
+  try {
+    database.exec('BEGIN IMMEDIATE')
+    began = true
+    for (const sql of statements) database.exec(sql)
+    database.exec('COMMIT')
+    began = false
+  } catch (err) {
+    if (began) {
+      try {
+        database.exec('ROLLBACK')
+      } catch {
+        // preserve the original migration failure
+      }
+    }
+    throw err
+  } finally {
+    database.exec('PRAGMA foreign_keys = ON')
+  }
+}
+
+/**
+ * Official pc character-sheet migration. Manually pre-created nullable columns
+ * are normalized with a table rebuild; missing columns are first added with the
+ * exact NOT NULL defaults so clean and hand-patched databases converge.
+ */
+function migratePcColumns(database: Database.Database): void {
+  let cols = tableColumnInfo(database, 'pc')
+  if (!cols.some((c) => c.name === 'dex_mod')) {
+    database.exec('ALTER TABLE pc ADD COLUMN dex_mod INTEGER NOT NULL DEFAULT 0')
+  }
+  if (!cols.some((c) => c.name === 'data_json')) {
+    database.exec("ALTER TABLE pc ADD COLUMN data_json TEXT NOT NULL DEFAULT '{}'")
+  }
+  cols = tableColumnInfo(database, 'pc')
+  const dex = cols.find((c) => c.name === 'dex_mod')
+  const data = cols.find((c) => c.name === 'data_json')
+  if (columnMatches(dex, 'INTEGER', true, '0') && columnMatches(data, 'TEXT', true, '{}')) return
+
+  rebuildTable(database, [
+    `CREATE TABLE pc_new (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      name TEXT NOT NULL,
+      player TEXT DEFAULT '',
+      class_name TEXT DEFAULT '',
+      level INTEGER DEFAULT 1,
+      ac INTEGER DEFAULT 10,
+      max_hp INTEGER DEFAULT 1,
+      hp INTEGER DEFAULT 1,
+      dex_mod INTEGER NOT NULL DEFAULT 0,
+      data_json TEXT NOT NULL DEFAULT '{}',
+      perc_bonus INTEGER DEFAULT 0,
+      ins_bonus INTEGER DEFAULT 0,
+      inv_bonus INTEGER DEFAULT 0,
+      languages TEXT DEFAULT '',
+      conditions TEXT DEFAULT '[]',
+      notes TEXT DEFAULT '',
+      UNIQUE(campaign, name)
+    )`,
+    `INSERT INTO pc_new (
+      id, campaign, name, player, class_name, level, ac, max_hp, hp,
+      dex_mod, data_json, perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes
+    )
+    SELECT
+      id, campaign, name, player, class_name, level, ac, max_hp, hp,
+      CAST(COALESCE(dex_mod, 0) AS INTEGER),
+      CASE WHEN data_json IS NULL OR trim(data_json) = '' THEN '{}' ELSE data_json END,
+      perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes
+    FROM pc`,
+    'DROP TABLE pc',
+    'ALTER TABLE pc_new RENAME TO pc'
+  ])
+}
+
+/** combat_event.client_id is the idempotency key used to make repeated commits safe. */
+function migrateCombatEventClientId(database: Database.Database): void {
+  const cols = tableColumnInfo(database, 'combat_event')
+  if (!cols.some((c) => c.name === 'client_id')) {
+    database.exec("ALTER TABLE combat_event ADD COLUMN client_id TEXT NOT NULL DEFAULT ''")
+  }
+  database.exec('CREATE INDEX IF NOT EXISTS combat_event_client_idx ON combat_event(combat_id, client_id)')
+}
+
+/**
+ * SQLite cannot ALTER a CHECK constraint. Rebuild session_event once so combat
+ * mirror kinds can be first-class values while all existing rows and ids are
+ * preserved. The rebuild is idempotent: new databases already contain the
+ * combat kinds in their CREATE TABLE SQL and return before copying anything.
+ */
+function migrateSessionEventKinds(database: Database.Database): void {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'session_event'")
+    .get() as { sql?: string } | undefined
+  if (!row?.sql || row.sql.includes("'combat_start'")) return
+
+  rebuildTable(database, [
+    `CREATE TABLE session_event_new (
+      id INTEGER PRIMARY KEY,
+      session_id INTEGER NOT NULL REFERENCES session_run(id) ON DELETE CASCADE,
+      campaign TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN (
+        'note',
+        'roll',
+        'monster_kill',
+        'loot_add',
+        'loot_status',
+        'npc_status',
+        'pc_damage',
+        'pc_heal',
+        'pc_condition',
+        'combat_start',
+        'combat_end',
+        'combat_event'
+      )),
+      text TEXT NOT NULL,
+      data TEXT DEFAULT '{}',
+      ts TEXT DEFAULT (datetime('now'))
+    )`,
+    `INSERT INTO session_event_new (id, session_id, campaign, kind, text, data, ts)
+     SELECT id, session_id, campaign, kind, text, data, ts FROM session_event`,
+    'DROP TABLE session_event',
+    'ALTER TABLE session_event_new RENAME TO session_event',
+    `CREATE INDEX IF NOT EXISTS session_event_session_idx
+      ON session_event(session_id, id)`
+  ])
 }
 
 // ---- transcript correction map (mishearing → canonical, per campaign) ----
@@ -582,7 +838,10 @@ const SESSION_EVENT_KINDS = new Set<SessionEventKind>([
   'npc_status',
   'pc_damage',
   'pc_heal',
-  'pc_condition'
+  'pc_condition',
+  'combat_start',
+  'combat_end',
+  'combat_event'
 ])
 
 const LOOT_STATUS_CS: Record<LootItem['status'], string> = {
@@ -722,10 +981,11 @@ export function insertAssistantHint(hint: {
   prompt_hint?: string
   content: string
   actions?: string[]
+  suggestions?: unknown[]
 }): number {
   return getDb()
     .prepare(
-      'INSERT INTO assistant_hint (session_id, campaign, kind, prompt_hint, content, actions) VALUES (?,?,?,?,?,?)'
+      'INSERT INTO assistant_hint (session_id, campaign, kind, prompt_hint, content, actions, suggestions_json) VALUES (?,?,?,?,?,?,?)'
     )
     .run(
       hint.session_id,
@@ -733,7 +993,8 @@ export function insertAssistantHint(hint: {
       hint.kind,
       hint.prompt_hint ?? '',
       hint.content,
-      JSON.stringify(hint.actions ?? [])
+      JSON.stringify(hint.actions ?? []),
+      serializeAssistantActionSuggestions(hint.suggestions ?? [])
     ).lastInsertRowid as number
 }
 
@@ -831,6 +1092,40 @@ export function upsertSessionMemory(row: {
     .run(row)
 }
 
+export interface AssistantScanStateRow {
+  session_id: number
+  campaign: string
+  last_segment_id: number
+  updated_at: string
+}
+
+/** persisted continuous-scan watermark. Keeping it in SQLite (not only in the
+ * main-process memory) lets a restarted app resume exactly after the last scan
+ * attempt instead of skipping transcript written shortly before shutdown. */
+export function getAssistantScanState(sessionId: number): AssistantScanStateRow | null {
+  return (
+    (getDb().prepare('SELECT * FROM assistant_scan_state WHERE session_id = ?').get(sessionId) as
+      | AssistantScanStateRow
+      | undefined) ?? null
+  )
+}
+
+export function upsertAssistantScanState(row: {
+  session_id: number
+  campaign: string
+  last_segment_id: number
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO assistant_scan_state (session_id, campaign, last_segment_id, updated_at)
+       VALUES (@session_id, @campaign, @last_segment_id, datetime('now'))
+       ON CONFLICT(session_id) DO UPDATE SET
+         last_segment_id = excluded.last_segment_id,
+         updated_at = datetime('now')`
+    )
+    .run(row)
+}
+
 /** transcript segments of one session above a watermark — the memory updater's input */
 export function listTranscriptSince(sessionId: number, sinceId: number, limit = 500): TranscriptSegment[] {
   return getDb()
@@ -874,6 +1169,9 @@ interface SessionUiStateRow {
   checklist_json: string
   elapsed_ms: number
   running_since_ms: number | null
+  current_scene_anchor: string | null
+  current_scene_started_sec: number | null
+  scene_starts_json: string
   updated_at: string
 }
 
@@ -884,6 +1182,9 @@ function sessionUiStateFromRow(row: SessionUiStateRow): SessionUiState {
     checklistJson: row.checklist_json,
     elapsedMs: row.elapsed_ms,
     runningSinceMs: row.running_since_ms,
+    currentSceneAnchor: row.current_scene_anchor ?? null,
+    currentSceneStartedSec: row.current_scene_started_sec ?? null,
+    sceneStartsJson: row.scene_starts_json ?? '{}',
     updatedAt: row.updated_at
   }
 }
@@ -901,16 +1202,47 @@ export function saveSessionUiState(state: {
   checklistJson: string
   elapsedMs: number
   runningSinceMs: number | null
+  /** optional for backward-compatible callers; null explicitly clears the anchor */
+  currentSceneAnchor?: string | null
+  currentSceneStartedSec?: number | null
+  /** optional exact anchor→start-second map; omission preserves the prior value */
+  sceneStartsJson?: string
 }): void {
+  const prior = getSessionUiState(state.campaign, state.fileRel)
+  const hasAnchor = Object.prototype.hasOwnProperty.call(state, 'currentSceneAnchor')
+  const hasStarted = Object.prototype.hasOwnProperty.call(state, 'currentSceneStartedSec')
+  const hasSceneStarts = Object.prototype.hasOwnProperty.call(state, 'sceneStartsJson')
+  const rawAnchor = hasAnchor ? state.currentSceneAnchor : prior?.currentSceneAnchor
+  const anchor = typeof rawAnchor === 'string' && rawAnchor.trim() ? rawAnchor.trim() : null
+  const rawStarted = hasStarted
+    ? state.currentSceneStartedSec
+    : hasAnchor
+      ? null
+      : prior?.currentSceneStartedSec
+  const started =
+    anchor !== null && typeof rawStarted === 'number' && Number.isFinite(rawStarted)
+      ? Math.max(0, Math.floor(rawStarted))
+      : null
+  const sceneStartsJson = hasSceneStarts
+    ? (typeof state.sceneStartsJson === 'string' && state.sceneStartsJson.trim()
+        ? state.sceneStartsJson
+        : '{}')
+    : prior?.sceneStartsJson ?? '{}'
+
   getDb()
     .prepare(
       `INSERT INTO session_ui_state
-        (campaign, file_rel, checklist_json, elapsed_ms, running_since_ms, updated_at)
-       VALUES (@campaign, @fileRel, @checklistJson, @elapsedMs, @runningSinceMs, datetime('now'))
+        (campaign, file_rel, checklist_json, elapsed_ms, running_since_ms,
+         current_scene_anchor, current_scene_started_sec, scene_starts_json, updated_at)
+       VALUES (@campaign, @fileRel, @checklistJson, @elapsedMs, @runningSinceMs,
+         @currentSceneAnchor, @currentSceneStartedSec, @sceneStartsJson, datetime('now'))
        ON CONFLICT(campaign, file_rel) DO UPDATE SET
         checklist_json = excluded.checklist_json,
         elapsed_ms = excluded.elapsed_ms,
         running_since_ms = excluded.running_since_ms,
+        current_scene_anchor = excluded.current_scene_anchor,
+        current_scene_started_sec = excluded.current_scene_started_sec,
+        scene_starts_json = excluded.scene_starts_json,
         updated_at = datetime('now')`
     )
     .run({
@@ -918,7 +1250,10 @@ export function saveSessionUiState(state: {
       fileRel: state.fileRel,
       checklistJson: state.checklistJson,
       elapsedMs: Math.max(0, Math.floor(state.elapsedMs)),
-      runningSinceMs: state.runningSinceMs === null ? null : Math.floor(state.runningSinceMs)
+      runningSinceMs: state.runningSinceMs === null ? null : Math.floor(state.runningSinceMs),
+      currentSceneAnchor: anchor,
+      currentSceneStartedSec: started,
+      sceneStartsJson
     })
 }
 
@@ -1415,6 +1750,7 @@ interface CombatRow {
 
 interface CombatEventRow {
   id: number
+  client_id: string
   combat_id: string
   campaign: string
   file_rel: string
@@ -1456,7 +1792,18 @@ export function saveCombatState(state: CombatState): void {
          state_json = excluded.state_json,
          updated_at = excluded.updated_at`
     )
-    .run({ ...state, activeId: state.activeId ?? null, stateJson: JSON.stringify(state) })
+    .run({
+      id: state.id,
+      campaign: state.campaign,
+      fileRel: state.fileRel,
+      name: state.name,
+      status: state.status,
+      round: state.round,
+      activeId: state.activeId ?? null,
+      stateJson: JSON.stringify(state),
+      createdAt: state.createdAt,
+      updatedAt: state.updatedAt
+    })
 }
 
 export function getActiveCombat(campaign: string, fileRel: string): CombatState | null {
@@ -1476,6 +1823,7 @@ export function getCombatEvents(combatId: string, limit = 500): CombatEvent[] {
     .all(combatId, limit > 0 ? limit : -1) as CombatEventRow[]
   return rows.reverse().map((r) => ({
     id: r.id,
+    clientId: r.client_id || undefined,
     combatId: r.combat_id,
     campaign: r.campaign,
     fileRel: r.file_rel,
@@ -1489,16 +1837,310 @@ export function getCombatEvents(combatId: string, limit = 500): CombatEvent[] {
   }))
 }
 
-export function commitCombat(commit: CombatCommit): void {
-  const insertEvent = getDb().prepare(
+function parseJsonObject(json: string | undefined): Record<string, unknown> {
+  if (!json) return {}
+  try {
+    const parsed: unknown = JSON.parse(json)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function combatStateFromStoredJson(json: string): CombatState | null {
+  try {
+    const parsed: unknown = JSON.parse(json)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const state = parsed as CombatState
+    return Array.isArray(state.combatants) ? state : null
+  } catch {
+    return null
+  }
+}
+
+let hpSyncRevCounter = 0
+
+/** process-local monotonically increasing token; persisted only inside combatant snapshots */
+function nextHpSyncRev(): number {
+  const now = Date.now()
+  hpSyncRevCounter = now > hpSyncRevCounter ? now : hpSyncRevCounter + 1
+  return hpSyncRevCounter
+}
+
+function sameHpSyncToken(previous: number | undefined, incoming: number | undefined): boolean {
+  if (previous === undefined && incoming === undefined) return true
+  return previous !== undefined && incoming !== undefined && previous === incoming
+}
+
+/** clampHp expects a finite max; legacy/imported combat JSON is user data, so fail closed rather than writing NaN/null. */
+function clampCombatHp(hp: number, maxHp: number): number {
+  return Number.isFinite(maxHp) ? clampHp(hp, maxHp) : Math.max(0, Math.round(hp))
+}
+
+interface CombatHpReconciliation {
+  state: CombatState
+  pcUpdates: { pcId: number; hp: number }[]
+}
+
+/**
+ * Reconcile a whole-snapshot combat commit with the previously persisted state.
+ * Only HP deltas made by a client holding the current hpSyncRev are treated as
+ * combat-originated truth. Stale snapshots keep their other edits but cannot
+ * overwrite a newer PC→combat HP synchronization back into the PC row.
+ */
+function reconcileCombatPcHp(previous: CombatState | null, incoming: CombatState): CombatHpReconciliation {
+  if (!previous) return { state: incoming, pcUpdates: [] }
+  const previousById = new Map(previous.combatants.map((c) => [c.id, c]))
+  const pcUpdates: { pcId: number; hp: number }[] = []
+  let changed = false
+
+  const combatants = incoming.combatants.map((next) => {
+    if (typeof next.pcId !== 'number' || !Number.isFinite(next.hp)) return next
+    const prev = previousById.get(next.id)
+    if (!prev || typeof prev.pcId !== 'number' || prev.pcId !== next.pcId) return next
+
+    const previousRev = typeof prev.hpSyncRev === 'number' ? prev.hpSyncRev : undefined
+    const incomingRev = typeof next.hpSyncRev === 'number' ? next.hpSyncRev : undefined
+
+    if (prev.hp === next.hp) {
+      // Backfill/preserve the sync token on otherwise unchanged snapshots. This
+      // is important for states created before truth sync existed.
+      if (previousRev !== undefined && incomingRev !== previousRev) {
+        changed = true
+        return { ...next, hpSyncRev: previousRev }
+      }
+      return next
+    }
+
+    if (sameHpSyncToken(previousRev, incomingRev)) {
+      // Same token = the client started from the latest persisted HP truth and
+      // this delta was made in combat. Propagate it to the PC. The token itself
+      // intentionally does not change: it certifies synchronization lineage,
+      // so successive combat edits do not require a renderer reload. Only a
+      // PC-side propagation mints a new token in propagatePcHpToOpenCombats().
+      const row = getPcRow(next.pcId)
+      if (row) {
+        const hpForPc = clampHp(next.hp, row.max_hp)
+        if (hpForPc !== row.hp) pcUpdates.push({ pcId: row.id, hp: hpForPc })
+      }
+      return next
+    }
+
+    // The client committed an older snapshot after a PC-side sync had already
+    // advanced the canonical HP. Accept the rest of its combat mutation, but
+    // do not let the stale HP value flow back into pc.hp.
+    changed = true
+    return {
+      ...next,
+      hp: clampCombatHp(prev.hp, next.maxHp),
+      hpSyncRev: previousRev
+    }
+  })
+
+  return {
+    state: changed ? { ...incoming, combatants } : incoming,
+    pcUpdates
+  }
+}
+
+/**
+ * PC-side HP mutation → all unfinished combat states in the campaign. This is
+ * intentionally direct SQL state maintenance, not commitCombat(), so it cannot
+ * re-enter the combat→PC direction and create a synchronization cycle.
+ */
+function propagatePcHpToOpenCombats(campaign: string, pcId: number, hp: number): void {
+  const database = getDb()
+  const rows = database
+    .prepare(
+      `SELECT * FROM combat
+       WHERE campaign = ? AND status IN ('setup','active')
+       ORDER BY updated_at`
+    )
+    .all(campaign) as CombatRow[]
+  if (!rows.length) return
+
+  const rev = nextHpSyncRev()
+  const updatedAt = new Date().toISOString()
+  const update = database.prepare('UPDATE combat SET state_json = ?, updated_at = ? WHERE id = ?')
+  for (const row of rows) {
+    const parsed = combatStateFromStoredJson(row.state_json)
+    if (!parsed) continue
+    let changed = false
+    const combatants = parsed.combatants.map((c) => {
+      if (c.pcId !== pcId) return c
+      const nextHp = clampCombatHp(hp, c.maxHp)
+      let defeated = c.defeated
+      if (nextHp === 0) defeated = true
+      else if (c.hp === 0 && nextHp > 0) defeated = false
+      if (c.hp === nextHp && c.hpSyncRev === rev && c.defeated === defeated) return c
+      changed = true
+      return { ...c, hp: nextHp, defeated, hpSyncRev: rev }
+    })
+    if (!changed) continue
+    const state: CombatState = {
+      ...parsed,
+      id: row.id,
+      campaign: row.campaign,
+      fileRel: row.file_rel,
+      name: row.name,
+      status: row.status,
+      round: row.round,
+      activeId: row.active_id,
+      combatants,
+      updatedAt
+    }
+    update.run(JSON.stringify(state), updatedAt, row.id)
+  }
+}
+
+function combatMirrorSessionKind(ev: Omit<CombatEvent, 'id' | 'ts'>): SessionEventKind | null {
+  if (ev.kind === 'combat-start') return 'combat_start'
+  if (ev.kind === 'combat-end') return 'combat_end'
+  // Attack rolls themselves intentionally stay out of the mirror: every hit
+  // roll already goes through roll_log/session 'roll'; mirroring both would
+  // make the live timeline noisy and semantically duplicated. Applied damage,
+  // healing and state changes carry the durable combat truth.
+  if (['damage', 'heal', 'hp', 'condition', 'concentration'].includes(ev.kind)) {
+    return 'combat_event'
+  }
+  if (ev.kind === 'system') {
+    const data = parseJsonObject(ev.dataJson)
+    const before = data.before && typeof data.before === 'object' && !Array.isArray(data.before)
+      ? data.before as Record<string, unknown>
+      : {}
+    const after = data.after && typeof data.after === 'object' && !Array.isArray(data.after)
+      ? data.after as Record<string, unknown>
+      : {}
+    if (after.defeated === true && before.defeated !== true) return 'combat_event'
+  }
+  return null
+}
+
+function numericDataValue(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function hpTransitionFromEventData(dataJson: string | undefined): { before: number; after: number } | null {
+  const data = parseJsonObject(dataJson)
+  let before = numericDataValue(data.hpBefore)
+  let after = numericDataValue(data.hpAfter)
+  const beforeObj = data.before && typeof data.before === 'object' && !Array.isArray(data.before)
+    ? data.before as Record<string, unknown>
+    : null
+  const afterObj = data.after && typeof data.after === 'object' && !Array.isArray(data.after)
+    ? data.after as Record<string, unknown>
+    : null
+  before ??= beforeObj ? numericDataValue(beforeObj.hp) : null
+  after ??= afterObj ? numericDataValue(afterObj.hp) : null
+  return before !== null && after !== null ? { before, after } : null
+}
+
+function combatMirrorText(ev: Omit<CombatEvent, 'id' | 'ts'>): string {
+  const transition = hpTransitionFromEventData(ev.dataJson)
+  if ((ev.kind === 'damage' || ev.kind === 'hp') && transition && transition.before > 0 && transition.after === 0) {
+    const target = ev.target || 'cíl'
+    return `${ev.text} — ${target} je na 0 HP`
+  }
+  return ev.text
+}
+
+function legacyCombatEventFingerprint(state: CombatState, ev: Omit<CombatEvent, 'id' | 'ts'>): string {
+  return createHash('sha256').update(JSON.stringify([
+    state.id,
+    state.updatedAt,
+    ev.combatId,
+    ev.round,
+    ev.kind,
+    ev.actor ?? '',
+    ev.target ?? '',
+    ev.text,
+    ev.dataJson ?? '{}'
+  ])).digest('hex')
+}
+
+/** Events from older clients have no idempotency key; fingerprint exact resubmissions. */
+function effectiveCombatEventClientId(state: CombatState, ev: Omit<CombatEvent, 'id' | 'ts'>): string {
+  return ev.clientId?.trim() || `legacy:${legacyCombatEventFingerprint(state, ev)}`
+}
+
+function combatMirrorDedupeKey(state: CombatState, ev: Omit<CombatEvent, 'id' | 'ts'>): string {
+  const identity = ev.clientId?.trim()
+    ? `client:${ev.clientId}`
+    : `legacy:${legacyCombatEventFingerprint(state, ev)}`
+  return createHash('sha256').update(identity).digest('hex')
+}
+
+function combatMirrorAlreadyInserted(sessionId: number, key: string): boolean {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM session_event
+       WHERE session_id = ? AND kind IN ('combat_start','combat_end','combat_event')
+         AND json_extract(data, '$.combatDedupe') = ?`
+    )
+    .get(sessionId, key) as { n: number }
+  return row.n > 0
+}
+
+/** Mirror important combat facts into the matching live session, idempotently. */
+function mirrorCombatEventsToSession(
+  state: CombatState,
+  events: Omit<CombatEvent, 'id' | 'ts'>[]
+): void {
+  const active = getActiveSession()
+  if (!active) return
+  for (const ev of events) {
+    if (ev.campaign !== active.campaign || ev.fileRel !== active.file_rel) continue
+    const kind = combatMirrorSessionKind(ev)
+    if (!kind) continue
+    const dedupeKey = combatMirrorDedupeKey(state, ev)
+    if (combatMirrorAlreadyInserted(active.id, dedupeKey)) continue
+    addSessionEvent(active.id, kind, combatMirrorText(ev), {
+      source: 'combat',
+      combatId: ev.combatId,
+      combatName: state.name,
+      combatEventKind: ev.kind,
+      combatEventClientId: ev.clientId ?? '',
+      combatDedupe: dedupeKey,
+      round: ev.round,
+      actor: ev.actor ?? '',
+      target: ev.target ?? '',
+      combatData: parseJsonObject(ev.dataJson)
+    })
+  }
+}
+
+export function commitCombat(commit: CombatCommit): CombatState {
+  const database = getDb()
+  let committedState = commit.state
+  const insertEvent = database.prepare(
     `INSERT INTO combat_event
-      (combat_id, campaign, file_rel, round, kind, actor, target, text, data_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (client_id, combat_id, campaign, file_rel, round, kind, actor, target, text, data_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-  getDb().transaction(() => {
-    saveCombatState(commit.state)
+  const findClientEvent = database.prepare(
+    'SELECT id FROM combat_event WHERE combat_id = ? AND client_id = ? LIMIT 1'
+  )
+  database.transaction(() => {
+    const previousRow = database
+      .prepare('SELECT state_json FROM combat WHERE id = ?')
+      .get(commit.state.id) as { state_json: string } | undefined
+    const previous = previousRow ? combatStateFromStoredJson(previousRow.state_json) : null
+    const reconciled = reconcileCombatPcHp(previous, commit.state)
+    committedState = reconciled.state
+
+    saveCombatState(reconciled.state)
+
+    const updatePcHp = database.prepare('UPDATE pc SET hp = ? WHERE id = ?')
+    for (const update of reconciled.pcUpdates) updatePcHp.run(update.hp, update.pcId)
+
+    const insertedEvents: Omit<CombatEvent, 'id' | 'ts'>[] = []
     for (const ev of commit.events) {
+      const clientId = effectiveCombatEventClientId(commit.state, ev)
+      if (findClientEvent.get(ev.combatId, clientId)) continue
       insertEvent.run(
+        clientId,
         ev.combatId,
         ev.campaign,
         ev.fileRel,
@@ -1509,8 +2151,11 @@ export function commitCombat(commit: CombatCommit): void {
         ev.text,
         ev.dataJson ?? '{}'
       )
+      insertedEvents.push({ ...ev, clientId })
     }
+    mirrorCombatEventsToSession(reconciled.state, insertedEvents)
   })()
+  return committedState
 }
 
 export function deleteCombat(id: string): void {
@@ -1529,6 +2174,8 @@ interface PcRow {
   ac: number
   max_hp: number
   hp: number
+  dex_mod: number
+  data_json: string
   perc_bonus: number
   ins_bonus: number
   inv_bonus: number
@@ -1548,6 +2195,8 @@ function pcFromRow(r: PcRow): PlayerCharacter {
     ac: r.ac,
     maxHp: r.max_hp,
     hp: r.hp,
+    dexMod: r.dex_mod,
+    dataJson: r.data_json,
     percBonus: r.perc_bonus,
     insBonus: r.ins_bonus,
     invBonus: r.inv_bonus,
@@ -1589,11 +2238,16 @@ export function addPc(p: Omit<PlayerCharacter, 'id'>): number {
   return getDb()
     .prepare(
       `INSERT INTO pc (campaign, name, player, class_name, level, ac, max_hp, hp,
-        perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes)
+        dex_mod, data_json, perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes)
        VALUES (@campaign, @name, @player, @className, @level, @ac, @maxHp, @hp,
-        @percBonus, @insBonus, @invBonus, @languages, @conditions, @notes)`
+        @dexMod, @dataJson, @percBonus, @insBonus, @invBonus, @languages, @conditions, @notes)`
     )
-    .run({ ...p, hp: clampHp(p.hp, p.maxHp) }).lastInsertRowid as number
+    .run({
+      ...p,
+      hp: clampHp(p.hp, p.maxHp),
+      dexMod: Number.isFinite(p.dexMod) ? Math.trunc(p.dexMod) : 0,
+      dataJson: p.dataJson || '{}'
+    }).lastInsertRowid as number
 }
 
 const PC_EDITABLE = new Set([
@@ -1604,6 +2258,8 @@ const PC_EDITABLE = new Set([
   'ac',
   'maxHp',
   'hp',
+  'dexMod',
+  'dataJson',
   'percBonus',
   'insBonus',
   'invBonus',
@@ -1615,18 +2271,51 @@ const PC_EDITABLE = new Set([
 const PC_COLUMN: Record<string, string> = {
   className: 'class_name',
   maxHp: 'max_hp',
+  dexMod: 'dex_mod',
+  dataJson: 'data_json',
   percBonus: 'perc_bonus',
   insBonus: 'ins_bonus',
   invBonus: 'inv_bonus'
 }
 
 export function updatePc(id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>): void {
-  const entries = Object.entries(fields).filter(([k]) => PC_EDITABLE.has(k))
+  const row = getPcRow(id)
+  if (!row) return
+  const mutable = Object.entries(fields).filter(([k]) => PC_EDITABLE.has(k)) as [string, unknown][]
+  if (!mutable.length) return
+
+  const maxHpValue = typeof fields.maxHp === 'number' && Number.isFinite(fields.maxHp)
+    ? Math.max(1, Math.round(fields.maxHp))
+    : row.max_hp
+  let hpValue: number | undefined
+  if (typeof fields.hp === 'number' && Number.isFinite(fields.hp)) {
+    hpValue = clampHp(fields.hp, maxHpValue)
+  } else if (typeof fields.maxHp === 'number' && row.hp > maxHpValue) {
+    hpValue = clampHp(row.hp, maxHpValue)
+  }
+
+  const entries: [string, unknown][] = mutable.flatMap(([key, value]) => {
+    if (key === 'hp') return hpValue !== undefined ? [[key, hpValue]] : []
+    if (key === 'maxHp') return [[key, maxHpValue]]
+    if (key === 'dexMod') {
+      return [[key, typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : 0]]
+    }
+    if (key === 'dataJson') return [[key, typeof value === 'string' && value.trim() ? value : '{}']]
+    return [[key, value]]
+  })
   if (!entries.length) return
+  if (hpValue !== undefined && !entries.some(([key]) => key === 'hp')) entries.push(['hp', hpValue])
+
   const sets = entries.map(([k]) => `${PC_COLUMN[k] ?? k} = @${k}`).join(', ')
-  getDb()
-    .prepare(`UPDATE pc SET ${sets} WHERE id = @id`)
-    .run({ id, ...Object.fromEntries(entries) })
+  const database = getDb()
+  database.transaction(() => {
+    database
+      .prepare(`UPDATE pc SET ${sets} WHERE id = @id`)
+      .run({ id, ...Object.fromEntries(entries) })
+    if (hpValue !== undefined && hpValue !== row.hp) {
+      propagatePcHpToOpenCombats(row.campaign, id, hpValue)
+    }
+  })()
 }
 
 export function deletePc(id: number): void {
@@ -1639,7 +2328,11 @@ export function damagePc(id: number, amount: number): PlayerCharacter | null {
   if (!row) return null
   const dmg = Math.max(0, Math.round(amount))
   const hpAfter = Math.max(0, row.hp - dmg)
-  getDb().prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+  const database = getDb()
+  database.transaction(() => {
+    database.prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+    if (hpAfter !== row.hp) propagatePcHpToOpenCombats(row.campaign, id, hpAfter)
+  })()
   if (dmg > 0) {
     appendActiveSessionEvent(
       'pc_damage',
@@ -1657,7 +2350,11 @@ export function healPc(id: number, amount: number): PlayerCharacter | null {
   if (!row) return null
   const heal = Math.max(0, Math.round(amount))
   const hpAfter = Math.min(row.max_hp, row.hp + heal)
-  getDb().prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+  const database = getDb()
+  database.transaction(() => {
+    database.prepare('UPDATE pc SET hp = ? WHERE id = ?').run(hpAfter, id)
+    if (hpAfter !== row.hp) propagatePcHpToOpenCombats(row.campaign, id, hpAfter)
+  })()
   if (heal > 0) {
     appendActiveSessionEvent(
       'pc_heal',

@@ -82,8 +82,38 @@ function compactData(data: string): string {
   }
 }
 
+function combatPromptLabel(kind: SessionEvent['kind']): string {
+  if (kind === 'combat_start') return 'boj začal'
+  if (kind === 'combat_end') return 'boj skončil'
+  return 'boj'
+}
+
+/**
+ * Combat mirror rows carry structured metadata for idempotency and linking.
+ * That metadata is useful to the app but noisy in an LLM recap prompt, so the
+ * serializer keeps only human-relevant context and the Czech event text.
+ */
+function formatCombatEventForPrompt(event: SessionEvent, rel: string): string {
+  let combatName = ''
+  let round: number | null = null
+  try {
+    const data = JSON.parse(event.data) as Record<string, unknown>
+    if (typeof data.combatName === 'string') combatName = data.combatName
+    if (typeof data.round === 'number' && Number.isFinite(data.round) && data.round > 0) {
+      round = data.round
+    }
+  } catch {
+    // malformed optional metadata must not break recap generation
+  }
+  const context = [combatName, round !== null ? `kolo ${round}` : ''].filter(Boolean).join(' · ')
+  return `[${rel}] ${combatPromptLabel(event.kind)}: ${event.text}${context ? ` (${context})` : ''}`
+}
+
 export function formatEventForPrompt(event: SessionEvent, startedAt: string): string {
   const rel = formatRelativeTime(relativeSeconds(event.ts, startedAt))
+  if (event.kind === 'combat_start' || event.kind === 'combat_end' || event.kind === 'combat_event') {
+    return formatCombatEventForPrompt(event, rel)
+  }
   const data = compactData(event.data)
   return `[${rel}] ${event.kind}: ${event.text}${data ? ` ${data}` : ''}`
 }
