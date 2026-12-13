@@ -414,6 +414,12 @@ async function runTick(cause: ScanCause = 'interval'): Promise<void> {
     }
 
     // 7) hints → assistant_hint rows + push events (same pipeline as manual hints)
+    // The parser accepts the schema whenever a model emits it, but the settings
+    // gate is authoritative: with the experiment off even spontaneous/prose-injected
+    // suggestions are stripped before persistence and rendering.
+    if (!settings.experimentActions) {
+      for (const h of parsed.hints) h.suggestions = []
+    }
     for (const h of parsed.hints) {
       const id = insertAssistantHint({
         session_id: state.sessionId,
@@ -421,7 +427,8 @@ async function runTick(cause: ScanCause = 'interval'): Promise<void> {
         kind: h.kind === 'auto' ? 'auto' : h.kind,
         prompt_hint: `auto: ${triggerLabel}`,
         content: h.content,
-        actions: []
+        actions: [],
+        suggestions: h.suggestions
       })
       const hint: AssistantHint = {
         id,
@@ -431,6 +438,7 @@ async function runTick(cause: ScanCause = 'interval'): Promise<void> {
         prompt_hint: '',
         content: h.content,
         actions: '[]',
+        suggestions_json: JSON.stringify(h.suggestions),
         status: 'new',
         created_at: new Date().toISOString()
       }

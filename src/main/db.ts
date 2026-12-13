@@ -31,6 +31,7 @@ import type {
   AssistantHint, AssistantHintStatus, TranscriptSegment
 } from '../shared/types'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
+import { serializeAssistantActionSuggestions } from '../shared/assistantActions'
 
 /** diacritic/case-insensitive fold for Czech text matching */
 export function foldText(s: string): string {
@@ -253,6 +254,7 @@ export function getDb(): Database.Database {
       prompt_hint TEXT DEFAULT '',
       content TEXT NOT NULL,
       actions TEXT DEFAULT '[]',
+      suggestions_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','accepted','dismissed')),
       created_at TEXT DEFAULT (datetime('now'))
     );
@@ -462,6 +464,10 @@ export function getDb(): Database.Database {
   migratePcColumns(db)
   migrateCombatEventClientId(db)
   migrateSessionEventKinds(db)
+  const assistantHintColumns = db.prepare('PRAGMA table_info(assistant_hint)').all() as { name: string }[]
+  if (!assistantHintColumns.some((c) => c.name === 'suggestions_json')) {
+    db.exec("ALTER TABLE assistant_hint ADD COLUMN suggestions_json TEXT NOT NULL DEFAULT '[]'")
+  }
   // rules_doc.format_version invalidates indexed chunks when extraction or
   // chunking semantics change, independently of file mtime/size.
   const rulesDocColumns = db.prepare('PRAGMA table_info(rules_doc)').all() as { name: string }[]
@@ -975,10 +981,11 @@ export function insertAssistantHint(hint: {
   prompt_hint?: string
   content: string
   actions?: string[]
+  suggestions?: unknown[]
 }): number {
   return getDb()
     .prepare(
-      'INSERT INTO assistant_hint (session_id, campaign, kind, prompt_hint, content, actions) VALUES (?,?,?,?,?,?)'
+      'INSERT INTO assistant_hint (session_id, campaign, kind, prompt_hint, content, actions, suggestions_json) VALUES (?,?,?,?,?,?,?)'
     )
     .run(
       hint.session_id,
@@ -986,7 +993,8 @@ export function insertAssistantHint(hint: {
       hint.kind,
       hint.prompt_hint ?? '',
       hint.content,
-      JSON.stringify(hint.actions ?? [])
+      JSON.stringify(hint.actions ?? []),
+      serializeAssistantActionSuggestions(hint.suggestions ?? [])
     ).lastInsertRowid as number
 }
 

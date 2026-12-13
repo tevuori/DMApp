@@ -2853,6 +2853,29 @@ button.assistant-src:hover { background: var(--bg-hover); }
 .assistant-hint-body { font-size: 13px; line-height: 1.5; }
 .assistant-hint-body p:first-child { margin-top: 0; }
 .assistant-hint-body p:last-child { margin-bottom: 0; }
+.assistant-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+.assistant-suggestion {
+  font-size: 12px;
+  padding: 3px 8px;
+  min-height: 0;
+  border-radius: 6px;
+  border: 1px solid var(--accent-dim);
+  background: rgba(92, 148, 212, 0.12);
+  color: var(--text);
+  cursor: pointer;
+}
+.assistant-suggestion:hover:not(:disabled) {
+  background: rgba(92, 148, 212, 0.22);
+  border-color: var(--accent);
+}
+.assistant-suggestion:disabled { opacity: 0.45; cursor: default; }
 
 /* --- continuous loop controls (phase 3) --- */
 .assistant-continuous {

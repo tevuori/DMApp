@@ -283,9 +283,9 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
           <button type="button" className="ghost" onClick={testTickEndpoint}>
             Otestovat tick endpoint
           </button>
-          <label className="check-field" title="Experiment: scan hlásí deklarované herní akce (útok, pohyb, kouzlo) s pravidlovými poznámkami. Může občas šumět.">
+          <label className="check-field" title="Experiment: scan hlásí deklarované herní akce (útok, pohyb, kouzlo) s pravidlovými poznámkami a výjimečně navrhne potvrditelné tlačítko (HP, hook, DR token, Discord). Nic se neprovede automaticky; může občas šumět.">
             <input type="checkbox" checked={experimentActions} onChange={(e) => setExperimentActions(e.target.checked)} />
-            experiment: detekce herních akcí z transcriptu
+            experiment: herní akce + potvrditelné návrhy
           </label>
           <div className="health-check">
             <button type="button" className="ghost" onClick={runHealth}>

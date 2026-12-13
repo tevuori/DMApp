@@ -785,6 +785,8 @@ export interface AssistantHint {
   content: string
   /** JSON array of human-readable tool action logs from the generating agent run */
   actions: string
+  /** JSON array of validated structured action suggestions; execution always requires DM confirmation */
+  suggestions_json: string
   status: AssistantHintStatus
   created_at: string
 }

@@ -17,7 +17,8 @@ test('assistant hints persist with status workflow and campaign ordering', async
       kind: 'recap',
       prompt_hint: '',
       content: 'první hint',
-      actions: ['search_lore: karavana']
+      actions: ['search_lore: karavana'],
+      suggestions: [{ type: 'damage_pc', pc: 'Ikki Peeky', amount: 5, label: 'Zraň Ikki' }]
     })
     const id2 = db.insertAssistantHint({
       session_id: null,
@@ -35,7 +36,10 @@ test('assistant hints persist with status workflow and campaign ordering', async
     assert.equal(all[0].status, 'new')
     assert.equal(all[0].session_id, sessionId)
     assert.equal(JSON.parse(all[0].actions)[0], 'search_lore: karavana')
+    assert.equal(JSON.parse(all[0].suggestions_json)[0].type, 'damage_pc')
+    assert.equal(JSON.parse(all[0].suggestions_json)[0].amount, 5)
     assert.equal(all[1].actions, '[]')
+    assert.equal(all[1].suggestions_json, '[]')
 
     // dismissal hides from the default listing but stays in the DB
     db.setAssistantHintStatus(id1, 'dismissed')

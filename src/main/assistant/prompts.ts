@@ -2,6 +2,10 @@
 // so it is unit-testable in isolation. The brain (brain.ts) wires these to the DB.
 
 import { parsePcConditions } from '../../shared/partyMath'
+import {
+  sanitizeAssistantActionSuggestions,
+  type AssistantActionSuggestion
+} from '../../shared/assistantActions'
 import type {
   AssistantHintKind,
   CombatState,
@@ -190,6 +194,7 @@ export function buildHintMessages(input: HintContextInput): { system: string; us
 export interface TickHint {
   kind: AssistantHintKind
   content: string
+  suggestions: AssistantActionSuggestion[]
 }
 
 export interface TickParseResult {
@@ -227,9 +232,26 @@ export function parseTickResponse(text: string): TickParseResult | null {
       const kind = VALID_KINDS.includes(rec.kind as AssistantHintKind)
         ? (rec.kind as AssistantHintKind)
         : 'auto'
-      hints.push({ kind, content: content.slice(0, 1200) })
+      hints.push({
+        kind,
+        content: content.slice(0, 1200),
+        suggestions: sanitizeAssistantActionSuggestions(rec.suggestions, 2)
+      })
     }
   }
+  // At most two executable suggestions per scan, even when both hint slots are used.
+  // This keeps the opt-in experiment sparse instead of turning the panel into a queue
+  // of dangerous-looking buttons.
+  let suggestionBudget = 2
+  for (const hint of hints) {
+    if (suggestionBudget <= 0) {
+      hint.suggestions = []
+    } else {
+      hint.suggestions = hint.suggestions.slice(0, suggestionBudget)
+      suggestionBudget -= hint.suggestions.length
+    }
+  }
+
   const canonFacts: string[] = []
   if (Array.isArray(obj.canonFacts)) {
     for (const f of obj.canonFacts) {
@@ -270,10 +292,10 @@ export function buildTickMessages(input: TickContextInput): { system: string; us
   const sysParts: string[] = [
     'Jsi tichý pozorovatel české D&D 5e session — kontinuální asistent DM-e. Analyzuješ průběžný transcript hry a pomáháš JEN když je to opravdu užitečné.',
     `VÝSTUP: striktně JSON objekt, žádný markdown ani text kolem:
-{"hints": [{"kind": "...", "content": "..."}], "canonFacts": ["..."], "npcs": [{"name": "...", "role": "..."}]}
+{"hints": [{"kind": "...", "content": "...", "suggestions": []}], "canonFacts": ["..."], "npcs": [{"name": "...", "role": "..."}]}
 
 PRAVIDLA:
-- "hints": max 2, VĚTŠINOU PRÁZDNÉ. Vypiš jen když DM zjevně potřebuje pomoc: nejasná pravidlová situace, hráči čekají na reakci něčeho, co DM nemá připravené, zapomenutý detail z PAMĚTI, otevřené vlákno hrozí zapadnout. V běžné hře vrať "hints": []. kind ∈ readaloud|enemies|npc|recap|advice|auto. content česky, stručně, max ~80 slov, použitelné u stolu.
+- "hints": max 2, VĚTŠINOU PRÁZDNÉ. Vypiš jen když DM zjevně potřebuje pomoc: nejasná pravidlová situace, hráči čekají na reakci něčeho, co DM nemá připravené, zapomenutý detail z PAMĚTI, otevřené vlákno hrozí zapadnout. V běžné hře vrať "hints": []. kind ∈ readaloud|enemies|npc|recap|advice|auto. content česky, stručně, max ~80 slov, použitelné u stolu. "suggestions" nech prázdné, pokud není výslovně povolené níže.
 - "canonFacts": max 2, jen trvalé světové fakty nově zjevené u stolu (ne HP, ne dočasné stavy, ne počty). Atomické věty „podmět — vztah — doplněk". Obvykle prázdné.
 - "npcs": max 2, jen skutečná vlastní jména postav poprvé zjevená ve hře (ne rasy, ne typy monster). Pozor na chyby přepisu — zapiš jméno v nejpravděpodobnější podobě. Obvykle prázdné.
 - Nevymýšlej si nic mimo transcript, paměť a uvedený kontext.
@@ -281,7 +303,16 @@ PRAVIDLA:
   ]
   if (input.experimentActions) {
     sysParts.push(
-      `EXPERIMENT — detekce herních akcí: když hráč v transcriptu deklaruje mechanicky relevantní akci (útok, pohyb v boji, kouzlo, speciální manévr), přidej hint kind "auto" s pravidlovou poznámkou — např. opportunity attack u odchodu z dosahu, advantage/disadvantage podmínky, koncentrace u kouzla. Stále max 2 hinty celkem a jen u skutečně deklarovaných akcí — nikdy si akce nedomýšlej.`
+      `EXPERIMENT — detekce herních akcí: když hráč v transcriptu deklaruje mechanicky relevantní akci (útok, pohyb v boji, kouzlo, speciální manévr), přidej hint kind "auto" s pravidlovou poznámkou — např. opportunity attack u odchodu z dosahu, advantage/disadvantage podmínky, koncentrace u kouzla. Stále max 2 hinty celkem a jen u skutečně deklarovaných akcí — nikdy si akce nedomýšlej.`,
+      `EXPERIMENT — strukturované návrhy akcí: k hintu můžeš výjimečně připojit pole "suggestions" (max 2 celkem za scan, obvykle žádné). Jde jen o NÁVRHY tlačítek; DM je vždy musí ručně potvrdit. Používej pouze schema:
+{"type":"damage_pc","pc":"přesné jméno PC z kontextu","amount":5,"label":"...","reason":"..."}
+{"type":"heal_pc","pc":"přesné jméno PC z kontextu","amount":5,"label":"..."}
+{"type":"add_hook","pc":"volitelné PC","hookText":"trvalý hook","label":"..."}
+{"type":"dr_reveal_token","token":"label tokenu na aktivní DR mapě","label":"..."}
+{"type":"dr_hide_token","token":"label tokenu na aktivní DR mapě","label":"..."}
+{"type":"dr_activate_map","map":"název nebo klíč DR mapy, např. C4-02","label":"..."}
+{"type":"send_discord","content":"hráčsky bezpečný text","label":"..."}
+Pravidla návrhů: damage/heal jen když transcript jednoznačně říká počet HP a cíl je PC; hook jen pro trvalé herní vlákno, ne dočasný stav; DR token/mapu jen když je z kontextu zjevné, že se má odkrýt/skryt/aktivovat; Discord jen pro read-aloud/hráčsky bezpečný text. Nikdy nezmiňuj webhook URL, tajné DM informace ani @everyone.`
     )
   }
   if (input.canonFacts.length) {

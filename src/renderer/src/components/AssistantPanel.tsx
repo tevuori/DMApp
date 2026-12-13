@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
+import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, PlayerCharacter, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
+import type { AssistantActionSuggestion } from '../../../shared/assistantActions'
 import {
   filterTranscriptSegments,
   hasTranscriptBookmark,
@@ -11,6 +12,13 @@ import {
   transcriptSearchMatchIds,
   type TranscriptSourceFilter
 } from '../lib/assistantTranscript'
+import {
+  actionTypeIcon,
+  hintActionSuggestions,
+  resolveDrMapByTitle,
+  resolveDrTokenByLabel,
+  resolvePcByName
+} from '../lib/assistantActions'
 
 interface Props {
   campaignId: string | null
@@ -73,6 +81,8 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const [matchCursor, setMatchCursor] = useState(-1)
   const [bookmarkBusyId, setBookmarkBusyId] = useState<number | null>(null)
   const [bookmarkedIds, setBookmarkedIds] = useState<ReadonlySet<number>>(new Set())
+  const [pcs, setPcs] = useState<PlayerCharacter[]>([])
+  const [actionBusy, setActionBusy] = useState<string | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
 
   // initial status + history
@@ -82,8 +92,10 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     setSourceFilter('all')
     setMatchCursor(-1)
     setBookmarkedIds(new Set())
+    setPcs([])
     if (!campaignId) return
     setSegments([])
+    window.api.listPcs(campaignId).then(setPcs).catch(() => setPcs([]))
     window.api
       .assistantSegments(campaignId, { limit: 200 })
       .then((rows) => setSegments(rows.map((r) => ({ id: r.id, source: r.source, t0: r.t0, t1: r.t1, text: r.text, wall: r.wall || r.ts }))))
@@ -289,6 +301,161 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const dismissHint = async (hint: AssistantHint): Promise<void> => {
     await window.api.assistantHintStatus(hint.id, 'dismissed')
     setHints((prev) => prev.filter((h) => h.id !== hint.id))
+  }
+
+  const sendHintToDiscord = async (hint: AssistantHint): Promise<void> => {
+    if (actionBusy) return
+    const key = `discord:${hint.id}`
+    setActionBusy(key)
+    setNotice('')
+    try {
+      const preview = hint.content.length > 700 ? `${hint.content.slice(0, 700)}…` : hint.content
+      if (!window.confirm(`Poslat tento text na Discord hráčům?\n\n${preview}`)) return
+      const res = await window.api.discordSend(hint.content)
+      setNotice(res.ok ? '📣 Text byl poslán na Discord.' : `⚠ Discord: ${res.error}`)
+    } catch (err) {
+      setNotice(`⚠ Discord zprávu se nepodařilo odeslat: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
+  const executeHintAction = async (
+    action: AssistantActionSuggestion,
+    key: string
+  ): Promise<void> => {
+    if (!campaignId || actionBusy) return
+    setActionBusy(key)
+    setNotice('')
+    try {
+      switch (action.type) {
+        case 'add_hook': {
+          const hookText = action.hookText ?? ''
+          if (!hookText) {
+            setNotice('⚠ Návrh hooku nemá text — ignorováno.')
+            return
+          }
+          const target = action.pc ? ` k PC „${action.pc}“` : ''
+          if (!window.confirm(`Zapsat hook${target}?\n\n${hookText}`)) return
+          await window.api.addHook(campaignId, action.pc ?? '', hookText)
+          setNotice('🪝 Hook byl zapsán mezi otevřené hooky.')
+          return
+        }
+        case 'damage_pc':
+        case 'heal_pc': {
+          const amount = action.amount ?? 0
+          const freshPcs = await window.api.listPcs(campaignId)
+          setPcs(freshPcs)
+          const resolution = resolvePcByName(freshPcs, action.pc)
+          if (!resolution.item) {
+            const names = resolution.matches.map((pc) => pc.name).join(', ')
+            setNotice(
+              resolution.status === 'ambiguous'
+                ? `⚠ PC „${action.pc}“ je nejednoznačné (${names}) — akce nebyla provedena.`
+                : `⚠ PC „${action.pc}“ se v družině nenašlo — akce nebyla provedena.`
+            )
+            return
+          }
+          const pc = resolution.item
+          const damage = action.type === 'damage_pc'
+          const verb = damage ? `Odebrat ${amount} HP` : `Přidat ${amount} HP`
+          const reason = action.reason ? `\n\nDůvod z hintu: ${action.reason}` : ''
+          if (!window.confirm(`${verb} postavě ${pc.name}?\nAktuálně ${pc.hp}/${pc.maxHp} HP.${reason}`)) return
+          const updated = damage
+            ? await window.api.damagePc(pc.id, amount)
+            : await window.api.healPc(pc.id, amount)
+          if (!updated) {
+            setNotice('⚠ PC zásah se nepodařilo zapsat.')
+            return
+          }
+          setPcs((prev) => prev.map((row) => (row.id === updated.id ? updated : row)))
+          setNotice(`${damage ? '⚔ Damage' : '✚ Léčení'} zapsáno: ${updated.name} má ${updated.hp}/${updated.maxHp} HP. Otevřené combaty synchronizuje DB.`)
+          return
+        }
+        case 'dr_reveal_token':
+        case 'dr_hide_token': {
+          const activeRes = await window.api.drGetActiveMap()
+          if (!activeRes.ok) {
+            setNotice(`⚠ DR aktivní mapu nejde načíst: ${activeRes.error}`)
+            return
+          }
+          if (!activeRes.data) {
+            setNotice('⚠ V Dungeon Revealeru není aktivní žádná mapa — token akce nebyla provedena.')
+            return
+          }
+          const map = activeRes.data
+          const resolution = resolveDrTokenByLabel(map.tokens, action.token)
+          if (!resolution.item) {
+            const labels = resolution.matches.map((token) => token.label).join(', ')
+            setNotice(
+              resolution.status === 'ambiguous'
+                ? `⚠ Token „${action.token}“ je na mapě nejednoznačný (${labels}) — akce nebyla provedena.`
+                : `⚠ Token „${action.token}“ se na aktivní mapě „${map.title}“ nenašel.`
+            )
+            return
+          }
+          const token = resolution.item
+          const visible = action.type === 'dr_reveal_token'
+          if (token.isVisibleForPlayers === visible) {
+            setNotice(`Token „${token.label}“ už je ${visible ? 'odkrytý' : 'skrytý'}.`)
+            return
+          }
+          const verb = visible ? 'Odkrýt' : 'Skrýt'
+          const reason = action.reason ? `\n\nDůvod z hintu: ${action.reason}` : ''
+          if (!window.confirm(`${verb} token „${token.label}“ hráčům na mapě „${map.title}“?${reason}`)) return
+          const updated = await window.api.drUpdateToken(map.id, token.id, { isVisibleForPlayers: visible })
+          setNotice(
+            updated.ok
+              ? `${visible ? '👁 Token odkryt' : '🫥 Token skryt'}: ${token.label} na mapě ${map.title}.`
+              : `⚠ DR token akce selhala: ${updated.error}`
+          )
+          return
+        }
+        case 'dr_activate_map': {
+          const listRes = await window.api.drListMaps()
+          if (!listRes.ok) {
+            setNotice(`⚠ DR seznam map nejde načíst: ${listRes.error}`)
+            return
+          }
+          const resolution = resolveDrMapByTitle(listRes.data, action.map)
+          if (!resolution.item) {
+            const titles = resolution.matches.map((map) => map.title).join(', ')
+            setNotice(
+              resolution.status === 'ambiguous'
+                ? `⚠ Mapa „${action.map}“ je nejednoznačná (${titles}) — nebyla aktivována.`
+                : `⚠ Mapu „${action.map}“ se v Dungeon Revealeru nepodařilo najít.`
+            )
+            return
+          }
+          const map = resolution.item
+          if (map.isActive) {
+            setNotice(`Mapa „${map.title}“ už je aktivní.`)
+            return
+          }
+          const reason = action.reason ? `\n\nDůvod z hintu: ${action.reason}` : ''
+          if (!window.confirm(`Aktivovat mapu „${map.title}“ pro hráče v Dungeon Revealeru?${reason}`)) return
+          const result = await window.api.drSetActiveMap(map.id)
+          setNotice(result.ok ? `🗺 Mapa aktivována: ${map.title}.` : `⚠ Aktivace mapy selhala: ${result.error}`)
+          return
+        }
+        case 'send_discord': {
+          const content = action.content ?? ''
+          if (!content) {
+            setNotice('⚠ Discord návrh nemá text — ignorován.')
+            return
+          }
+          const preview = content.length > 700 ? `${content.slice(0, 700)}…` : content
+          if (!window.confirm(`Poslat na Discord hráčům?\n\n${preview}`)) return
+          const res = await window.api.discordSend(content)
+          setNotice(res.ok ? '📣 Navržený text byl poslán na Discord.' : `⚠ Discord: ${res.error}`)
+          return
+        }
+      }
+    } catch (err) {
+      setNotice(`⚠ Akci se nepodařilo provést: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setActionBusy(null)
+    }
   }
 
   const bookmarkSegment = async (segment: LiveSegment): Promise<void> => {
@@ -519,12 +686,22 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       )}
       {visibleHints.length > 0 && (
         <div className="assistant-hints">
-          {visibleHints.map((h) => (
+          {visibleHints.map((h) => {
+            const suggestions = hintActionSuggestions(h)
+            return (
             <div key={h.id} className={`assistant-hint assistant-hint-${h.status}`}>
               <div className="assistant-hint-head">
                 <span className="assistant-hint-kind">{HINT_LABEL[h.kind] ?? h.kind}</span>
                 <span className="assistant-hint-time muted">{fmtWall(h.created_at)}</span>
                 <span className="assistant-hint-btns">
+                  <button
+                    type="button"
+                    title="Poslat hint/read-aloud na Discord hráčům (s potvrzením)"
+                    disabled={actionBusy !== null}
+                    onClick={() => void sendHintToDiscord(h)}
+                  >
+                    📣
+                  </button>
                   <button type="button" title="Kopírovat do schránky" onClick={() => copyHint(h)}>
                     📋
                   </button>
@@ -544,8 +721,28 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
               <div className="assistant-hint-body markdown-body">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{h.content}</ReactMarkdown>
               </div>
+              {suggestions.length > 0 && (
+                <div className="assistant-suggestions" aria-label="Navržené akce k potvrzení">
+                  {suggestions.map((action, index) => {
+                    const key = `${h.id}:${index}`
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="assistant-suggestion"
+                        title={`${action.reason ? `${action.reason}\n` : ''}Akce se nikdy neprovede automaticky — nejdřív ji potvrdíš.`}
+                        disabled={actionBusy !== null}
+                        onClick={() => void executeHintAction(action, key)}
+                      >
+                        {actionBusy === key ? '…' : actionTypeIcon(action.type)} {action.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
       <div className="assistant-transcript-tools">

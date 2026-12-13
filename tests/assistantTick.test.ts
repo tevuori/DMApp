@@ -23,6 +23,65 @@ test('parseTickResponse parses clean strict JSON', () => {
   assert.deepEqual(out.npcs, [{ name: 'Mirek', role: 'kapitán' }])
 })
 
+test('parseTickResponse validates action suggestions and caps them across hints', () => {
+  const out = parseTickResponse(
+    JSON.stringify({
+      hints: [
+        {
+          kind: 'auto',
+          content: 'Ikki dostal zásah za 5.',
+          suggestions: [
+            { type: 'damage_pc', pc: 'Ikki Peeky', amount: '5', label: 'Zraň Ikki', reason: 'Hráč hlásil 5 damage' },
+            { type: 'damage_pc', pc: 'Ikki Peeky', amount: 0, label: 'invalid amount dropped' }
+          ]
+        },
+        {
+          kind: 'auto',
+          content: 'Skrytý kobold vystoupil ze stínu.',
+          suggestions: [
+            { type: 'dr_reveal_token', token: 'Kobold 2', label: 'Odkrýt kobolda' },
+            { type: 'send_discord', content: 'Ze stínu vystupuje kobold s tasenou čepelí.', label: 'Poslat read-aloud' }
+          ]
+        }
+      ],
+      canonFacts: [],
+      npcs: []
+    })
+  )
+  assert.ok(out)
+  assert.equal(out.hints.length, 2)
+  assert.deepEqual(out.hints[0].suggestions, [
+    { type: 'damage_pc', pc: 'Ikki Peeky', amount: 5, label: 'Zraň Ikki', reason: 'Hráč hlásil 5 damage' }
+  ])
+  // global budget is two suggestions per scan, so only one survives in the second hint
+  assert.deepEqual(out.hints[1].suggestions, [
+    { type: 'dr_reveal_token', token: 'Kobold 2', label: 'Odkrýt kobolda' }
+  ])
+})
+
+test('parseTickResponse drops unknown or untargeted action suggestions', () => {
+  const out = parseTickResponse(
+    JSON.stringify({
+      hints: [{
+        kind: 'auto',
+        content: 'nejistý návrh',
+        suggestions: [
+          { type: 'delete_everything', pc: 'Ikki' },
+          { type: 'damage_pc', amount: 5 },
+          { type: 'dr_reveal_token', label: 'Odkrýt něco neurčitého' },
+          { type: 'send_discord', content: 'ahoj hráčům' }
+        ]
+      }],
+      canonFacts: [],
+      npcs: []
+    })
+  )
+  assert.ok(out)
+  assert.deepEqual(out.hints[0].suggestions, [
+    { type: 'send_discord', content: 'ahoj hráčům', label: 'Poslat na Discord' }
+  ])
+})
+
 test('parseTickResponse tolerates markdown fences and surrounding prose', () => {
   const out = parseTickResponse(
     'Tady je výsledek:\n```json\n{"hints": [], "canonFacts": [], "npcs": []}\n```\nHotovo.'
@@ -178,6 +237,25 @@ test('buildTickMessages includes memory, trigger and strict-JSON rules', () => {
   assert.match(system, /Herenova říše je uzavřená/)
   assert.match(user, /kolik chceš za průvodce\?/)
   assert.match(user, /TRIGGER scanu: otázka v transcriptu/)
+  assert.doesNotMatch(system, /strukturované návrhy akcí/)
+})
+
+test('buildTickMessages exposes conservative structured action schema only in experiment mode', () => {
+  const { system } = buildTickMessages({
+    memory: '',
+    newTranscript: [seg(1, 'dostal jsem za pět')],
+    trigger: 'combat začal',
+    canonFacts: [],
+    pcs: [],
+    combat: null,
+    hooks: [],
+    experimentActions: true
+  })
+  assert.match(system, /strukturované návrhy akcí/)
+  assert.match(system, /DM je vždy musí ručně potvrdit/)
+  assert.match(system, /damage\/heal jen když transcript jednoznačně říká počet HP/)
+  assert.match(system, /dr_reveal_token/)
+  assert.match(system, /send_discord/)
 })
 
 test('buildTickMessages notes empty transcript for event-only scans', () => {

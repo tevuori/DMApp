@@ -35,6 +35,7 @@ import {
   resolveDocMonster
 } from '../lib/combatImport'
 import { rollDice, type RollResult } from '../lib/dice'
+import { drVisibilitySkipSummary, planDrCombatVisibility } from '../lib/drCombatSync'
 
 interface Props {
   campaignId: string | null
@@ -578,6 +579,95 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
     await commitMutation(endCombat(current))
   }
 
+  const revealEnemiesOnDr = async (): Promise<void> => {
+    const current = combatRef.current
+    if (!current || busy) return
+    setBusy('dr-reveal')
+    setError('')
+    setNotice('')
+    try {
+      const activeRes = await window.api.drGetActiveMap()
+      if (!activeRes.ok) {
+        setError(`DR aktivní mapu nejde načíst: ${activeRes.error}`)
+        return
+      }
+      if (!activeRes.data) {
+        setNotice('⚠ V Dungeon Revealeru není aktivní žádná mapa.')
+        return
+      }
+      const map = activeRes.data
+      const candidates = current.combatants.filter((c) => c.kind !== 'pc')
+      const plan = planDrCombatVisibility(candidates, map.tokens, { targetVisible: true })
+      if (!plan.items.length) {
+        const summary = drVisibilitySkipSummary(plan)
+        setNotice(`Na aktivní mapě „${map.title}“ není žádný jednoznačný skrytý enemy token k odkrytí.${summary ? ` (${summary})` : ''}`)
+        return
+      }
+      const lines = plan.items.slice(0, 10).map((item) => `• ${item.combatantName} → token „${item.tokenLabel}“`)
+      const more = plan.items.length > 10 ? `\n…a další ${plan.items.length - 10}` : ''
+      const summary = drVisibilitySkipSummary(plan)
+      const skipText = summary ? `\n\nPřeskočeno: ${summary}.` : ''
+      if (!window.confirm(`Odkrýt hráčům ${plan.items.length} tokenů na mapě „${map.title}“?\n\n${lines.join('\n')}${more}${skipText}`)) return
+      const failures: string[] = []
+      let changed = 0
+      for (const item of plan.items) {
+        const res = await window.api.drUpdateToken(map.id, item.tokenId, { isVisibleForPlayers: true })
+        if (res.ok) changed++
+        else failures.push(`${item.tokenLabel}: ${res.error}`)
+      }
+      if (failures.length) {
+        setError(`DR odkrytí částečně selhalo (${changed}/${plan.items.length}): ${failures.join('; ')}`)
+      } else {
+        setNotice(`👁 Na mapě „${map.title}“ bylo odkryto ${changed} enemy tokenů.`)
+      }
+    } catch (err) {
+      setError(`DR odkrytí nepřátel selhalo: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const hideDefeatedOnDr = async (combatant: Combatant): Promise<void> => {
+    if (busy) return
+    const key = `dr-hide:${combatant.id}`
+    setBusy(key)
+    setError('')
+    setNotice('')
+    try {
+      const activeRes = await window.api.drGetActiveMap()
+      if (!activeRes.ok) {
+        setError(`DR aktivní mapu nejde načíst: ${activeRes.error}`)
+        return
+      }
+      if (!activeRes.data) {
+        setNotice('⚠ V Dungeon Revealeru není aktivní žádná mapa.')
+        return
+      }
+      const map = activeRes.data
+      const plan = planDrCombatVisibility([combatant], map.tokens, { targetVisible: false, onlyDefeated: true })
+      const item = plan.items[0]
+      if (!item) {
+        const skip = plan.skipped[0]
+        setNotice(
+          skip?.reason === 'ambiguous'
+            ? `⚠ Token pro ${combatant.name} je na mapě nejednoznačný (${skip.detail}) — nic se neskrylo.`
+            : skip?.reason === 'already-correct'
+              ? `Token pro ${combatant.name} už je skrytý.`
+              : `⚠ Token pro ${combatant.name} se na aktivní mapě „${map.title}“ nenašel.`
+        )
+        return
+      }
+      if (!window.confirm(`Skrýt hráčům poražený token „${item.tokenLabel}“ na mapě „${map.title}“?`)) return
+      const res = await window.api.drUpdateToken(map.id, item.tokenId, { isVisibleForPlayers: false })
+      if (res.ok) setNotice(`🫥 Token „${item.tokenLabel}“ byl skryt hráčům.`)
+      else setError(`DR skrytí tokenu selhalo: ${res.error}`)
+    } catch (err) {
+      setError(`DR skrytí tokenu selhalo: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy('')
+    }
+  }
+
   const startNewCombat = (): void => {
     if (!campaignId || !fileRel) return
     const fresh = mergePartyCombatants(newCombat(campaignId, fileRel), partyPcs).state
@@ -1037,6 +1127,17 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
         >
           {c.defeated ? 'poražen' : 'porazit'}
         </button>
+        {c.defeated && c.kind !== 'pc' && (
+          <button
+            type="button"
+            className="ghost"
+            title="Skrýt odpovídající token na aktivní DR mapě (s potvrzením)"
+            disabled={!!busy}
+            onClick={() => void hideDefeatedOnDr(c)}
+          >
+            {busy === `dr-hide:${c.id}` ? 'DR…' : 'DR skrýt'}
+          </button>
+        )}
         <button
           type="button"
           className="ghost"
@@ -1311,11 +1412,29 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
                 <button type="button" className="ghost" onClick={() => void rollEnemyInitiatives()} disabled={!enemyCombatants.some((c) => c.initiative === null)}>
                   Hodit nepřátele
                 </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  title="Na aktivní DR mapě odkrýt jednoznačně namatchované skryté enemy tokeny (s potvrzením)"
+                  onClick={() => void revealEnemiesOnDr()}
+                  disabled={!!busy || !enemyCombatants.some((c) => !c.defeated)}
+                >
+                  {busy === 'dr-reveal' ? 'DR…' : 'DR odkrýt'}
+                </button>
               </>
             )}
             {combat.status === 'active' && (
               <>
                 <button type="button" className="battle-primary" onClick={() => void nextTurn()}>Další tah</button>
+                <button
+                  type="button"
+                  className="ghost"
+                  title="Na aktivní DR mapě odkrýt jednoznačně namatchované skryté enemy tokeny (s potvrzením)"
+                  onClick={() => void revealEnemiesOnDr()}
+                  disabled={!!busy || !enemyCombatants.some((c) => !c.defeated)}
+                >
+                  {busy === 'dr-reveal' ? 'DR…' : 'DR odkrýt'}
+                </button>
                 <button type="button" className="ghost" onClick={() => void finishCombat()}>Ukončit</button>
               </>
             )}
@@ -1518,6 +1637,17 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
         {combat && (
           <button type="button" className="ghost" onClick={() => setBattleOpen(true)} title="Otevřít fullscreen battle mode">
             ⛶ Battle
+          </button>
+        )}
+        {combat && enemyCombatants.some((c) => !c.defeated) && (
+          <button
+            type="button"
+            className="ghost"
+            title="Na aktivní DR mapě odkrýt jednoznačně namatchované skryté enemy tokeny (s potvrzením)"
+            onClick={() => void revealEnemiesOnDr()}
+            disabled={!!busy}
+          >
+            {busy === 'dr-reveal' ? 'DR…' : 'DR odkrýt'}
           </button>
         )}
         {combat && <button type="button" className="danger ghost" onClick={() => void resetCombat()}>Reset</button>}

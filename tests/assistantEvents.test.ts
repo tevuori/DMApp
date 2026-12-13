@@ -12,6 +12,7 @@ function hint(overrides: Partial<AssistantHint> = {}): AssistantHint {
     prompt_hint: '',
     content: 'Nezapomeň na kapitánovu slíbenou odměnu.',
     actions: '[]',
+    suggestions_json: '[]',
     status: 'new',
     created_at: '2026-12-10T19:42:11Z',
     ...overrides

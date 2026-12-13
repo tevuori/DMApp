@@ -131,6 +131,7 @@ export async function generateHint(
         prompt_hint: promptHint ?? '',
         content: res.content,
         actions: JSON.stringify(res.actions ?? []),
+        suggestions_json: '[]',
         status: 'new',
         created_at: new Date().toISOString()
       } as AssistantHint)
