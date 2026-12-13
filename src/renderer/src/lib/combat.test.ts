@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Combatant, CombatState, PlayerCharacter } from '../../../shared/types'
+import { dexInitiativeExpr } from './combatImport'
 import {
   advanceTurn,
   applyDamage,
   applyHealing,
   combatantFromPc,
   critDiceExpr,
+  endCombat,
   makeAttackDamageEvent,
   makeAttackEvent,
   formatCombatLog,
+  mergeCombatHpSyncTokens,
   mergePartyCombatants,
   sortCombatants,
   startCombat
@@ -61,6 +64,8 @@ function pc(overrides: Partial<PlayerCharacter> = {}): PlayerCharacter {
     ac: 17,
     maxHp: 31,
     hp: 24,
+    dexMod: 3,
+    dataJson: '{}',
     percBonus: 2,
     insBonus: 3,
     invBonus: 1,
@@ -80,6 +85,7 @@ describe('party combatant import', () => {
       kind: 'pc',
       name: 'Áša',
       initiative: null,
+      dexMod: 3,
       ac: 17,
       maxHp: 31,
       hp: 24,
@@ -90,6 +96,7 @@ describe('party combatant import', () => {
     })
     expect(c.note).toContain('klerik 4')
     expect(c.note).toContain('Terka')
+    expect(dexInitiativeExpr(c.dexMod)).toBe('1d20+3')
   })
 
   it('merges only missing party members and matches legacy rows by folded name', () => {
@@ -165,6 +172,23 @@ describe('applyHealing', () => {
   })
 })
 
+describe('mergeCombatHpSyncTokens', () => {
+  it('injects canonical sync tokens only when optimistic HP already matches canonical truth', () => {
+    const canonical = combatState([
+      combatant({ id: 'matching', hp: 12, hpSyncRev: 42, sortOrder: 0 }),
+      combatant({ id: 'divergent', hp: 12, hpSyncRev: 42, sortOrder: 1 })
+    ])
+    const optimistic = combatState([
+      combatant({ id: 'matching', hp: 12, hpSyncRev: undefined, sortOrder: 0 }),
+      combatant({ id: 'divergent', hp: 6, hpSyncRev: undefined, sortOrder: 1 })
+    ])
+    const merged = mergeCombatHpSyncTokens(optimistic, canonical)
+    expect(merged.combatants[0]).toMatchObject({ hp: 12, hpSyncRev: 42 })
+    expect(merged.combatants[1]).toMatchObject({ hp: 6, hpSyncRev: undefined })
+    expect(mergeCombatHpSyncTokens(combatState([], { id: 'other' }), canonical).id).toBe('other')
+  })
+})
+
 describe('sortCombatants', () => {
   it('sorts initiative descending, then dex modifier, then insertion order, with null initiatives last', () => {
     const late = combatant({ id: 'late', name: 'late', initiative: null, dexMod: 9, sortOrder: 0 })
@@ -191,6 +215,14 @@ describe('turn state machine', () => {
     expect(out.state.combatants.map((c) => c.id)).toEqual(['b', 'a'])
     expect(out.events.map((e) => e.kind)).toEqual(['combat-start', 'round-start', 'turn-start'])
     expect(out.events[0].text).toContain('B, A')
+  })
+
+  it('start/end transitions are idempotent at the mutation-state-machine level', () => {
+    const started = startCombat(combatState([combatant({ initiative: 10 })], { status: 'active', round: 1 }))
+    expect(started.events).toEqual([])
+    const finished = endCombat(combatState([], { status: 'finished' }))
+    expect(finished.events).toEqual([])
+    expect(finished.state.status).toBe('finished')
   })
 
   it('increments round only when initiative wraps', () => {

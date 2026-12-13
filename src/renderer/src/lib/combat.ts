@@ -7,6 +7,7 @@ import type {
   PlayerCharacter
 } from '../../../shared/types'
 import { parsePcConditions } from '../../../shared/partyMath'
+import { parsePcSheetData } from '../../../shared/pcSheet'
 
 export type CombatMutation = CombatCommit
 
@@ -28,6 +29,8 @@ export interface HealOutcome {
 }
 
 export interface FlatMonsterAction {
+  /** optional stable identity for action rows that do not come from a monster statblock */
+  key?: string
   sectionTitle: string
   itemName: string
   text: string
@@ -94,6 +97,31 @@ export function replaceCombatant(state: CombatState, next: Combatant): CombatSta
   }
 }
 
+/**
+ * Carry DB-minted HP truth-sync tokens into a newer optimistic renderer state.
+ * Tokens are copied only when the optimistic HP already matches the canonical
+ * HP. Copying a truth token onto a divergent HP value would falsely certify a
+ * stale value as combat-originated truth on the next commit.
+ */
+export function mergeCombatHpSyncTokens(current: CombatState, canonical: CombatState): CombatState {
+  if (current.id !== canonical.id) return current
+  const canonicalById = new Map(canonical.combatants.map((c) => [c.id, c]))
+  let changed = false
+  const combatants = current.combatants.map((c) => {
+    const committed = canonicalById.get(c.id)
+    if (
+      committed?.hpSyncRev === undefined ||
+      c.hpSyncRev === committed.hpSyncRev ||
+      c.hp !== committed.hp
+    ) {
+      return c
+    }
+    changed = true
+    return { ...c, hpSyncRev: committed.hpSyncRev }
+  })
+  return changed ? { ...current, combatants } : current
+}
+
 function foldCombatantName(name: string): string {
   return name.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()
 }
@@ -106,6 +134,7 @@ export function combatantFromPc(
 ): Combatant {
   const maxHp = Math.max(1, Math.floor(pc.maxHp))
   const hp = Math.max(0, Math.min(maxHp, Math.floor(pc.hp)))
+  const dexMod = Number.isFinite(pc.dexMod) ? Math.trunc(pc.dexMod) : 0
   const details = [
     pc.className ? `${pc.className} ${pc.level}` : `level ${pc.level}`,
     pc.player || ''
@@ -116,7 +145,7 @@ export function combatantFromPc(
     kind: 'pc',
     name: pc.name,
     initiative: null,
-    dexMod: 0,
+    dexMod,
     ac: pc.ac,
     maxHp,
     hp,
@@ -205,6 +234,7 @@ export function makeEvent(
   extra: Partial<Pick<CombatEvent, 'actor' | 'target' | 'round' | 'dataJson'>> = {}
 ): Omit<CombatEvent, 'id' | 'ts'> {
   return {
+    clientId: crypto.randomUUID(),
     combatId: state.id,
     campaign: state.campaign,
     fileRel: state.fileRel,
@@ -279,6 +309,7 @@ export function makeAttackDamageEvent(
 }
 
 export function startCombat(input: CombatState): CombatMutation {
+  if (input.status === 'active' || input.status === 'finished') return { state: input, events: [] }
   const combatants = sortCombatants(input.combatants).map((c) => ({ ...c }))
   const first = combatants[0]
   const state: CombatState = {
@@ -331,6 +362,7 @@ export function advanceTurn(input: CombatState): CombatMutation {
 }
 
 export function endCombat(input: CombatState): CombatMutation {
+  if (input.status === 'finished') return { state: input, events: [] }
   const state: CombatState = { ...input, status: 'finished', updatedAt: isoNow() }
   return {
     state,
@@ -353,6 +385,28 @@ export function flattenMonsterActions(statblock: MonsterStatblock): FlatMonsterA
     }
   }
   return out
+}
+
+/** Adapt normalized attacks from pc.data_json to the same quick-action UI model as monster attacks. */
+export function pcAttacksAsActions(pc: PlayerCharacter | null | undefined): FlatMonsterAction[] {
+  if (!pc) return []
+  return parsePcSheetData(pc.dataJson).attacks.map((attack, index) => {
+    const text = [attack.damageText, attack.notes].filter(Boolean).join(' — ')
+    return {
+      key: `pc:${pc.id}:${index}:${attack.name}`,
+      sectionTitle: 'Útoky postavy',
+      itemName: attack.name,
+      text: text || 'útok z character sheetu',
+      attack: {
+        name: attack.name,
+        kind: 'útok postavy',
+        toHit: attack.toHit,
+        target: 'one target',
+        damage: attack.damage,
+        text: text || attack.name
+      }
+    }
+  })
 }
 
 /** "2d6+3" with doubled dice count for crit → "4d6+3". */

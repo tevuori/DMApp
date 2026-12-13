@@ -5,6 +5,7 @@ describe('custom dice macros', () => {
   it('normalizes valid expressions', () => {
     expect(normalizeDiceExpression(' 2D6 + 3 ')).toBe('2d6+3')
     expect(normalizeDiceExpression('d20')).toBe('1d20')
+    expect(normalizeDiceExpression(' 3 ')).toBe('3')
   })
 
   it('rejects invalid expressions with Czech error', () => {

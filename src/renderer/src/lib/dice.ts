@@ -9,9 +9,18 @@ export interface RollResult {
 }
 
 const DICE_RE = /^(\d*)d(\d+)\s*([+-]\s*\d+)?$/i
+const FLAT_RE = /^([+-]?\d+)$/
 
+/**
+ * Parse a simple dice expression. A bare signed integer is also accepted as
+ * deterministic flat damage (`3` for sheet rows like "3 Bludgeoning"); in that
+ * case count/sides are 0 and modifier carries the value.
+ */
 export function parseDice(expr: string): { count: number; sides: number; modifier: number } | null {
-  const m = expr.trim().match(DICE_RE)
+  const trimmed = expr.trim()
+  const flat = trimmed.match(FLAT_RE)?.[1]
+  if (flat !== undefined) return { count: 0, sides: 0, modifier: parseInt(flat, 10) }
+  const m = trimmed.match(DICE_RE)
   if (!m) return null
   const count = m[1] ? parseInt(m[1], 10) : 1
   const sides = parseInt(m[2], 10)
@@ -23,6 +32,15 @@ export function parseDice(expr: string): { count: number; sides: number; modifie
 export function rollDice(expr: string): RollResult | null {
   const p = parseDice(expr)
   if (!p) return null
+  if (p.count === 0 && p.sides === 0) {
+    return {
+      expression: `${p.modifier}`,
+      ...p,
+      rolls: [],
+      total: p.modifier,
+      detail: `${p.modifier}`
+    }
+  }
   const rolls = Array.from({ length: p.count }, () => 1 + Math.floor(Math.random() * p.sides))
   const total = rolls.reduce((a, b) => a + b, 0) + p.modifier
   const modStr = p.modifier ? (p.modifier > 0 ? `+${p.modifier}` : `${p.modifier}`) : ''

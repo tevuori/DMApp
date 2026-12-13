@@ -19,7 +19,9 @@ import {
   makeAttackDamageEvent,
   makeAttackEvent,
   makeEvent,
+  mergeCombatHpSyncTokens,
   mergePartyCombatants,
+  pcAttacksAsActions,
   replaceCombatant,
   sortCombatants,
   startCombat,
@@ -251,8 +253,13 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
     setError('')
     setCombatLocal(mutation.state)
     const run = commitChain.current.then(async () => {
-      await window.api.commitCombat({ state: mutation.state, events: mutation.events })
-      if (combatRef.current?.id === mutation.state.id) {
+      const committed = await window.api.commitCombat({ state: mutation.state, events: mutation.events })
+      const current = combatRef.current
+      if (current?.id === mutation.state.id) {
+        // The DB is the authority for HP truth reconciliation. When no newer
+        // optimistic edit exists adopt the canonical row verbatim; otherwise
+        // only inject its sync tokens into the newer local mutation chain.
+        setCombatLocal(current === mutation.state ? committed : mergeCombatHpSyncTokens(current, committed))
         setEvents(await window.api.getCombatEvents(mutation.state.id))
       }
     })
@@ -670,7 +677,7 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
     )
   }
 
-  const attackKey = (a: FlatMonsterAction): string => `${a.sectionTitle}:${a.itemName}`
+  const attackKey = (a: FlatMonsterAction): string => a.key ?? `${a.sectionTitle}:${a.itemName}`
 
   const preferredTargetFor = (actor: Combatant, combatants: Combatant[]): Combatant | undefined => {
     const candidates = sortCombatants(combatants).filter((c) => c.id !== actor.id && !c.defeated)
@@ -831,7 +838,11 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
   const activeTargetId = active
     ? targetByActor[active.id] || preferredTargetFor(active, combat?.combatants ?? [])?.id || ''
     : ''
-  const activeActions = active?.statblock ? flattenMonsterActions(active.statblock) : []
+  const activePc =
+    active?.kind === 'pc' && active.pcId !== undefined
+      ? partyPcs.find((pc) => pc.id === active.pcId)
+      : undefined
+  const activeActions = active?.statblock ? flattenMonsterActions(active.statblock) : pcAttacksAsActions(activePc)
   const groupedActions = new Map<string, FlatMonsterAction[]>()
   for (const a of activeActions) {
     groupedActions.set(a.sectionTitle, [...(groupedActions.get(a.sectionTitle) ?? []), a])
