@@ -7,9 +7,9 @@ import zipfile
 
 
 def export_data(workspace, database, output):
-    extensions = {'.md', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp3', '.wav', '.ogg', '.mp4', '.webm', '.json', '.csv', '.txt', '.html'}
+    extensions = {'.md', '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.opus', '.mp4', '.webm', '.json', '.csv', '.txt', '.html'}
     excluded = {'dmpass.txt', 'settings.json', 'credentials.json', 'token.json', 'tokens.json', 'secrets.json', 'AGENTS.md'}
-    roots = [p for p in workspace.iterdir() if (p.is_dir() and (p.name in {'svet', 'data'} or (p.name.startswith('c') and p.name[1:].isdigit()))) or p.name in {'smer-kampane.md', 'elfstina.md'}]
+    roots = [p for p in workspace.iterdir() if (p.is_dir() and (p.name in {'svet', 'data'} or (p.name.startswith('c') and p.name[1:].isdigit()))) or (p.is_file() and p.suffix.lower() in extensions - {'.txt', '.json', '.csv', '.html'})]
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = Path(tmp) / 'dmapp.db'
         with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as source:

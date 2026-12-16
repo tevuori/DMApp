@@ -1,5 +1,5 @@
 import { readdirSync, statSync, existsSync, readFileSync } from 'fs'
-import { join, relative, extname, basename } from 'path'
+import { join, relative, extname, basename, posix } from 'path'
 import type { AudioFile, Campaign, CampaignFile, GalleryImage, GalleryScan, LoreHit } from '../shared/types'
 import { getSettings } from './settings'
 
@@ -58,7 +58,7 @@ export function scanDir(
   for (const e of entries) {
     if (e.name.startsWith('.')) continue
     const abs = join(absDir, e.name)
-    const rel = dir === '.' ? e.name : join(dir, e.name)
+    const rel = dir === '.' ? e.name : posix.join(dir, e.name)
     if (e.isDirectory()) {
       if (depth > 0 && !ignoredDirs.has(e.name) && !ignoredPrefixes.some((p) => e.name.startsWith(p)))
         out.push(...scanDir(root, rel, depth - 1, options))
@@ -203,7 +203,7 @@ export function scanGallery(campaign: string): GalleryScan {
       for (const m of line.matchAll(/(?:\]\(|src=")([^")<>\s]+\.(?:png|jpe?g|gif|webp|svg))/gi)) {
         const target = decodeURIComponent(m[1])
         if (/^[a-z]+:/i.test(target)) continue
-        const resolved = join('/', mdDir, target).slice(1) // normalize ../ and ./
+        const resolved = posix.join('/', mdDir, target).slice(1) // normalize ../ and ./
         const img = byRel.get(resolved)
         if (img && !img.refs.some((r) => r.file === f.rel && r.heading === heading)) {
           img.refs.push({ file: f.rel, heading })
@@ -233,7 +233,7 @@ export function scanAudio(campaign: string): AudioFile[] {
     for (const e of entries) {
       if (e.name.startsWith('.')) continue
       const abs = join(absDir, e.name)
-      const rel = relDir ? join(relDir, e.name) : e.name
+      const rel = relDir ? posix.join(relDir, e.name) : e.name
       if (e.isDirectory()) {
         if (depth > 0 && !IGNORED_DIRS.has(e.name) && !IGNORED_DIR_PREFIXES.some((p) => e.name.startsWith(p))) {
           walk(abs, rel, depth - 1)
@@ -242,7 +242,7 @@ export function scanAudio(campaign: string): AudioFile[] {
       }
       if (!AUDIO_EXT.has(extname(e.name).toLowerCase())) continue
       try {
-        const fullRel = campaign === '.' ? rel : join(campaign, rel)
+        const fullRel = campaign === '.' ? rel : posix.join(campaign, rel)
         out.push({
           rel: fullRel,
           name: basename(e.name),

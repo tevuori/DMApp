@@ -5,6 +5,7 @@
  * part of the URL and break the handler).
  */
 export function dfileUrl(absPath: string): string {
-  const encoded = absPath.split('/').map(encodeURIComponent).join('/')
+  const normalized = /^[A-Za-z]:[\\/]/.test(absPath) ? '/' + absPath.replace(/\\/g, '/') : absPath
+  const encoded = normalized.split('/').map(encodeURIComponent).join('/')
   return `dfile://local${encoded}`
 }
