@@ -24,15 +24,20 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force build/windows-runtime/python, build/windows-runtime/models | Out-Null
-          Invoke-WebRequest https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip -OutFile build/windows-runtime/python.zip
+          curl.exe -fL --retry 3 --max-time 120 https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip -o build/windows-runtime/python.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Python download failed' }
           Expand-Archive build/windows-runtime/python.zip build/windows-runtime/python
           Set-Content build/windows-runtime/python/python312._pth "python312.zip`n.`n..`nLib/site-packages`nimport site"
           python -m pip install --only-binary=:all: --target build/windows-runtime/python/Lib/site-packages sherpa-onnx==2.0.4 numpy==1.26.4 soundcard==0.4.5 cffi==1.17.1 pycparser==2.22
           if ($LASTEXITCODE -ne 0) { throw 'Python dependency installation failed' }
-          Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 -OutFile build/windows-runtime/model.tar.bz2
+          Write-Host 'Downloading offline speech model'
+          curl.exe -fL --retry 3 --max-time 300 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 -o build/windows-runtime/model.tar.bz2
+          if ($LASTEXITCODE -ne 0) { throw 'Model download failed' }
+          Write-Host 'Extracting offline speech model'
           tar -xjf build/windows-runtime/model.tar.bz2 -C build/windows-runtime/models
           if ($LASTEXITCODE -ne 0) { throw 'Model extraction failed' }
-          Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -OutFile build/windows-runtime/models/silero_vad.onnx
+          curl.exe -fL --retry 3 --max-time 120 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -o build/windows-runtime/models/silero_vad.onnx
+          if ($LASTEXITCODE -ne 0) { throw 'VAD download failed' }
           & build/windows-runtime/python/python.exe -c "import sherpa_onnx, numpy, soundcard; print('Standalone runtime OK')"
           if ($LASTEXITCODE -ne 0) { throw 'Standalone runtime failed' }
           & build/windows-runtime/python/python.exe tests/windows_capture_test.py
@@ -43,7 +48,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip -OutFile build/windows-runtime/poppler.zip
+          curl.exe -fL --retry 3 --max-time 120 https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip -o build/windows-runtime/poppler.zip
+          if ($LASTEXITCODE -ne 0) { throw 'PDF converter download failed' }
           if ((Get-FileHash build/windows-runtime/poppler.zip -Algorithm SHA256).Hash.ToLower() -ne '7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0') { throw 'Poppler checksum mismatch' }
           Expand-Archive build/windows-runtime/poppler.zip build/windows-runtime/poppler-extracted
           $root = Get-ChildItem build/windows-runtime/poppler-extracted -Directory | Select-Object -First 1
