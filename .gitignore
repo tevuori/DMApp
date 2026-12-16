@@ -7,3 +7,5 @@ release
 .tmp-tests
 .wt/
 *.tsbuildinfo
+__pycache__/
+build/windows-runtime/

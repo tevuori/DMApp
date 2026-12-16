@@ -25,7 +25,7 @@ jobs:
           New-Item -ItemType Directory -Force build/windows-runtime/python, build/windows-runtime/models | Out-Null
           Invoke-WebRequest https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip -OutFile build/windows-runtime/python.zip
           Expand-Archive build/windows-runtime/python.zip build/windows-runtime/python
-          Set-Content build/windows-runtime/python/python312._pth "python312.zip`n.`nLib/site-packages`nimport site"
+          Set-Content build/windows-runtime/python/python312._pth "python312.zip`n.`n..`nLib/site-packages`nimport site"
           python -m pip install --only-binary=:all: --target build/windows-runtime/python/Lib/site-packages sherpa-onnx==2.0.4 numpy==1.26.4 soundcard==0.4.5 cffi==1.17.1 pycparser==2.22
           if ($LASTEXITCODE -ne 0) { throw 'Python dependency installation failed' }
           Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 -OutFile build/windows-runtime/model.tar.bz2
@@ -34,6 +34,10 @@ jobs:
           Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -OutFile build/windows-runtime/models/silero_vad.onnx
           & build/windows-runtime/python/python.exe -c "import sherpa_onnx, numpy, soundcard; print('Standalone runtime OK')"
           if ($LASTEXITCODE -ne 0) { throw 'Standalone runtime failed' }
+          & build/windows-runtime/python/python.exe tests/windows_capture_test.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows capture tests failed' }
+          python tests/portable_data_test.py
+          if ($LASTEXITCODE -ne 0) { throw 'Portable data tests failed' }
       - run: npm run build
       - run: npx electron-builder --win --x64 --config build/windows.cjs --publish never
       - name: Smoke test packaged Windows app
