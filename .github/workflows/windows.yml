@@ -6,6 +6,7 @@ permissions:
 jobs:
   portable:
     runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,13 +39,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows capture tests failed' }
           python tests/portable_data_test.py
           if ($LASTEXITCODE -ne 0) { throw 'Portable data tests failed' }
+      - name: Bundle PDF converter
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip -OutFile build/windows-runtime/poppler.zip
+          if ((Get-FileHash build/windows-runtime/poppler.zip -Algorithm SHA256).Hash.ToLower() -ne '7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0') { throw 'Poppler checksum mismatch' }
+          Expand-Archive build/windows-runtime/poppler.zip build/windows-runtime/poppler-extracted
+          $root = Get-ChildItem build/windows-runtime/poppler-extracted -Directory | Select-Object -First 1
+          New-Item -ItemType Directory build/windows-runtime/poppler | Out-Null
+          Copy-Item "$($root.FullName)/*" build/windows-runtime/poppler -Recurse
+          & build/windows-runtime/poppler/Library/bin/pdftotext.exe -v
+          if ($LASTEXITCODE -ne 0) { throw 'PDF converter failed' }
       - run: npm run build
       - run: npx electron-builder --win --x64 --config build/windows.cjs --publish never
       - name: Smoke test packaged Windows app
         shell: pwsh
         run: |
           $env:DMAPP_SCREENSHOT = "$env:RUNNER_TEMP/smoke.png"
-          $p = Start-Process release/win-unpacked/DMApp.exe -PassThru -Wait
+          & release/win-unpacked/resources/assistant/python/python.exe -c "import windows_capture, sherpa_onnx, soundcard"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged speech runtime failed' }
+          $p = Start-Process release/win-unpacked/DMApp.exe -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'App startup timed out' }
           if ($p.ExitCode -ne 0 -or !(Test-Path $env:DMAPP_SCREENSHOT)) { throw 'Packaged app smoke test failed' }
           if (!(Test-Path release/win-unpacked/data/dmapp.db)) { throw 'Portable database missing' }
       - uses: actions/upload-artifact@v4

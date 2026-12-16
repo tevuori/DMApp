@@ -14,6 +14,7 @@ if (process.platform === 'win32' && app.isPackaged) {
   mkdirSync(join(root, 'data'), { recursive: true })
   mkdirSync(join(root, 'workspace'), { recursive: true })
   app.setPath('userData', join(root, 'data'))
+  process.env.PATH = `${join(process.resourcesPath, 'tools', 'poppler', 'Library', 'bin')};${process.env.PATH ?? ''}`
 }
 
 // serve workspace files (images, pdf) to renderer via dfile://local/<abs-path>
