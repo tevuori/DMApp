@@ -23,6 +23,7 @@ import os
 import queue
 import re
 import signal
+import select
 import subprocess
 import sys
 import threading
@@ -82,6 +83,9 @@ def pactl_default(kind: str) -> str:
 
 def resolve_devices(args: argparse.Namespace) -> dict:
     """Resolve final device names for parec. Empty string = capture off."""
+    if sys.platform == 'win32':
+        return {'mic': args.mic_device if args.mic_device != 'off' else '',
+                'sys': args.sys_device if args.sys_device != 'off' else ''}
     mic = args.mic_device
     if mic == "auto":
         mic = pactl_default("source")
@@ -118,7 +122,7 @@ class Segmenter:
             self.buf.append(window)
             self.speech_s += dt
             self.silence_s = 0.0
-            if self.speech_s >= MAX_SEGMENT_S:
+            if len(self.buf) * dt >= MAX_SEGMENT_S:
                 # continuous speech (e.g. radio) never hits the silence branch —
                 # force-close so segments keep flowing and latency stays bounded
                 self._close()
@@ -126,7 +130,7 @@ class Segmenter:
             if self.in_speech:
                 self.buf.append(window)  # keep natural intra-segment pauses
                 self.silence_s += dt
-                if self.silence_s >= MIN_SILENCE_S or self.speech_s >= MAX_SEGMENT_S:
+                if self.silence_s >= MIN_SILENCE_S or len(self.buf) * dt >= MAX_SEGMENT_S:
                     self._close()
             else:
                 self.pre_buf.append(window)
@@ -137,14 +141,16 @@ class Segmenter:
     def _close(self) -> None:
         if self.speech_s >= MIN_SPEECH_S and self.buf:
             samples = np.concatenate(self.buf)
-            self.outq.put(
-                {
-                    "source": self.source,
-                    "t0": self.seg_start,
-                    "t1": self.t,
-                    "samples": samples,
-                }
-            )
+            job = {
+                "source": self.source,
+                "t0": self.seg_start,
+                "t1": self.t,
+                "samples": samples,
+            }
+            try:
+                self.outq.put_nowait(job)
+            except queue.Full:
+                log_err(f"decode queue full ({self.source}); dropping segment")
         self.in_speech = False
         self.silence_s = 0.0
         self.speech_s = 0.0
@@ -255,16 +261,24 @@ def capture_thread(
     assert proc.stdout is not None
     emit({"type": "source", "source": source, "state": "up", "device": device})
     seg = Segmenter(source, outq, clock0)
+    seg.t = time.monotonic() - clock0
     fd = proc.stdout.fileno()
     carry = b""
+    last_audio = time.monotonic()
     try:
         while not stop.is_set():
+            if not select.select([fd], [], [], 0.5)[0]:
+                if time.monotonic() - last_audio > 10:
+                    log_err(f"capture stalled ({source})")
+                    break
+                continue
             try:
                 chunk = os.read(fd, BYTES_PER_WINDOW * 8)
             except OSError:
                 break
             if not chunk:
                 break
+            last_audio = time.monotonic()
             carry += chunk
             while len(carry) >= BYTES_PER_WINDOW:
                 frame, carry = carry[:BYTES_PER_WINDOW], carry[BYTES_PER_WINDOW:]
@@ -286,7 +300,6 @@ def capture_thread(
                 seg.feed(samples, speech)
     finally:
         seg.flush()
-        stop.set()
         try:
             proc.terminate()
             proc.wait(timeout=2)
@@ -295,7 +308,23 @@ def capture_thread(
         emit({"type": "source", "source": source, "state": "down", "device": device})
 
 
-def asr_thread(recognizer, inq: "queue.Queue", stop: threading.Event) -> None:
+def capture_loop(source, device, vad, outq, clock0, stop, health=None) -> None:
+    while not stop.is_set():
+        try:
+            if sys.platform == 'win32':
+                from windows_capture import capture_windows
+                capture_windows(source, device, vad, outq, clock0, stop, health, Segmenter, emit)
+            else:
+                capture_thread(source, device, vad, outq, clock0, stop, health)
+        except Exception as exc:
+            log_err(f"capture error ({source}): {exc}")
+            emit({"type": "source", "source": source, "state": "down", "device": device})
+        if stop.wait(1):
+            return
+        vad.reset()
+
+
+def asr_thread(recognizer, inq: "queue.Queue", stop: threading.Event, progress=None) -> None:
     """Single decode worker — the recognizer is not reentrant."""
     while not stop.is_set():
         try:
@@ -305,6 +334,8 @@ def asr_thread(recognizer, inq: "queue.Queue", stop: threading.Event) -> None:
         if job is None:
             return
         started = time.monotonic()
+        if progress is not None:
+            progress['started'] = started
         try:
             stream = recognizer.create_stream()
             stream.accept_waveform(RATE, job["samples"])
@@ -313,6 +344,9 @@ def asr_thread(recognizer, inq: "queue.Queue", stop: threading.Event) -> None:
         except Exception as exc:
             log_err(f"decode error: {exc}")
             continue
+        finally:
+            if progress is not None:
+                progress['started'] = None
         if not text:
             continue
         emit(
@@ -335,6 +369,8 @@ def main() -> int:
     ap.add_argument("--mic-device", default="auto", help='pulse source name, "auto" or "off"')
     ap.add_argument("--sys-device", default="auto", help='pulse monitor source, "auto" or "off"')
     ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--legacy-mic-repair", action="store_true",
+                    help="Opt in to legacy ALSA routing and unmute writes; may conflict with PipeWire")
     args = ap.parse_args()
 
     import sherpa_onnx  # deferred — slow import, after arg validation
@@ -383,7 +419,7 @@ def main() -> int:
     # codec routing when the device resumes, so racing the fix from a parallel
     # thread is nondeterministic — the very race that made manual tests pass
     # while real-world capture stayed broken
-    if "mic" in active:
+    if args.legacy_mic_repair and "mic" in active:
         fix_broken_mic_mux()
         try:
             subprocess.run(
@@ -399,14 +435,14 @@ def main() -> int:
     for src, dev in active.items():
         vads[src] = sherpa_onnx.VadModel.create(vad_cfg)
         t = threading.Thread(
-            target=capture_thread, args=(src, dev, vads[src], inq, clock0, stop, health[src]), daemon=True
+            target=capture_loop, args=(src, dev, vads[src], inq, clock0, stop, health[src]), daemon=True
         )
         t.start()
         threads.append(t)
 
     # mic hardware self-heal (wireplumber resets the codec capture mux to a broken
     # input on activation — flip it back to the real mic, best-effort)
-    if "mic" in active:
+    if args.legacy_mic_repair and "mic" in active:
         threading.Thread(
             target=mic_mux_heal_loop, args=(stop, active["mic"]), daemon=True
         ).start()
@@ -458,7 +494,8 @@ def main() -> int:
             time.sleep(5)
 
     threading.Thread(target=health_watchdog, daemon=True).start()
-    worker = threading.Thread(target=asr_thread, args=(recognizer, inq, stop), daemon=True)
+    progress = {'started': None}
+    worker = threading.Thread(target=asr_thread, args=(recognizer, inq, stop, progress), daemon=True)
     worker.start()
 
     emit({"type": "status", "state": "ready"})
@@ -481,6 +518,13 @@ def main() -> int:
 
     while not stop.is_set():
         time.sleep(0.5)
+        if stop.is_set():
+            break
+        started = progress['started']
+        if not worker.is_alive() or (started is not None and time.monotonic() - started > 90):
+            emit({"type": "status", "state": "error", "error": "speech decoder stalled; restarting"})
+            stop.set()
+            return 2
         # if every capture thread died unexpectedly, exit so the parent can restart us
         if not stop.is_set() and all(not t.is_alive() for t in threads):
             emit({"type": "status", "state": "error", "error": "all capture sources down"})

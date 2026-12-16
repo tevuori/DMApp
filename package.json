@@ -1,6 +1,6 @@
 {
   "name": "dmapp",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "DM cockpit — plánování a hraní D&D session (Electron desktop app)",
   "main": "./out/main/index.js",
   "desktopName": "dmapp",
@@ -16,7 +16,9 @@
     "postinstall": "electron-rebuild -f -w better-sqlite3",
     "test": "npm run test:unit && npm run test:session",
     "test:unit": "vitest run --root src/renderer",
-    "test:session": "rm -rf .tmp-tests && tsc tests/sessionRecap.test.ts tests/dbSession.test.ts tests/dbMigration.test.ts tests/canonDb.test.ts tests/dbParty.test.ts tests/dbCombatTruth.test.ts tests/dbEncounter.test.ts tests/loreIndex.test.ts tests/rulesChunking.test.ts tests/rulesIndex.test.ts tests/rulesPdfConversion.test.ts tests/assistantPrompts.test.ts tests/dbAssistant.test.ts tests/assistantTick.test.ts tests/assistantCorrect.test.ts tests/assistantEvents.test.ts tests/drPng.test.ts tests/drSocketClient.test.ts tests/drLive.integration.test.ts src/renderer/src/lib/sessionRecap.ts src/shared/types.ts src/shared/canonWorkflow.ts src/shared/assistantEvents.ts --outDir .tmp-tests --module NodeNext --moduleResolution NodeNext --target ES2022 --skipLibCheck --esModuleInterop && mkdir -p .tmp-tests/node_modules && cp -r tests/electron-mock .tmp-tests/node_modules/electron && cp -r tests/better-sqlite3-mock .tmp-tests/node_modules/better-sqlite3 && node --test .tmp-tests/tests/*.js"
+    "test:e2e": "playwright test --config tests/playwright.config.ts",
+    "test:stt": "${DMAPP_PYTHON:-$HOME/.config/dmapp/assistant-venv/bin/python} tests/stt_sidecar_test.py",
+    "test:session": "rm -rf .tmp-tests && tsc tests/sessionRecap.test.ts tests/dbSession.test.ts tests/dbMigration.test.ts tests/canonDb.test.ts tests/dbParty.test.ts tests/dbCombatTruth.test.ts tests/dbEncounter.test.ts tests/loreIndex.test.ts tests/rulesChunking.test.ts tests/rulesIndex.test.ts tests/rulesPdfConversion.test.ts tests/assistantPrompts.test.ts tests/dbAssistant.test.ts tests/assistantTick.test.ts tests/llmModel.test.ts tests/assistantCorrect.test.ts tests/assistantEvents.test.ts tests/drPng.test.ts tests/drSocketClient.test.ts tests/drLive.integration.test.ts src/renderer/src/lib/sessionRecap.ts src/shared/types.ts src/shared/canonWorkflow.ts src/shared/assistantEvents.ts --outDir .tmp-tests --module NodeNext --moduleResolution NodeNext --target ES2022 --skipLibCheck --esModuleInterop && mkdir -p .tmp-tests/node_modules && cp -r tests/electron-mock .tmp-tests/node_modules/electron && cp -r tests/better-sqlite3-mock .tmp-tests/node_modules/better-sqlite3 && node --test .tmp-tests/tests/*.js"
   },
   "build": {
     "appId": "com.dmapp",
@@ -60,6 +62,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@electron/rebuild": "^4.2.1",
+    "@playwright/test": "1.58.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",

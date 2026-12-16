@@ -49,6 +49,7 @@ import {
   listRecentSessions,
   listSessionEvents,
   listTranscriptSegments,
+  clearTranscriptSegments,
   recordRoll,
   saveEncounterPreset,
   saveMonster,
@@ -767,6 +768,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return true
   })
   ipcMain.handle('assistant:status', () => assistantStatus())
+  ipcMain.handle('assistant:clearTranscript', (_e, campaignId: string, throughId: number) => {
+    clearTranscriptSegments(campaignId, throughId)
+    return true
+  })
   ipcMain.handle(
     'assistant:segments',
     (_e, campaignId: string, opts?: { sessionId?: number; limit?: number; sinceId?: number }) =>

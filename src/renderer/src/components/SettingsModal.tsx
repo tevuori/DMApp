@@ -172,7 +172,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
             <input
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              placeholder="gpt-5-mini"
+              placeholder="gpt-6-luna"
             />
           </label>
           <label className="field">

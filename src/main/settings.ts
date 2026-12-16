@@ -3,13 +3,17 @@ import { chmodSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'f
 import { join } from 'path'
 import type { AppSettings } from '../shared/types'
 
+const windowsPortable = process.platform === 'win32' && app.isPackaged
+const portableRoot = windowsPortable ? join(app.getPath('exe'), '..') : ''
+const assistantRoot = windowsPortable ? join(process.resourcesPath, 'assistant') : ''
+
 export const DEFAULT_SETTINGS: AppSettings = {
-  workspaceRoot: '/home/tevuori/Documents/DnD',
+  workspaceRoot: windowsPortable ? join(portableRoot, 'workspace') : '/home/tevuori/Documents/DnD',
   llm: {
     // OpenAI-compatible endpoint; swap for opencode/OpenRouter/local anytime
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
-    model: 'gpt-5-mini'
+    model: 'gpt-6-luna'
   },
   aiSafety: {
     autoApprove: false,
@@ -28,9 +32,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     webhookUrl: ''
   },
   assistant: {
-    pythonPath: `${process.env.HOME ?? ''}/.config/dmapp/assistant-venv/bin/python`,
-    modelDir: `${process.env.HOME ?? ''}/.config/dmapp/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`,
-    vadModel: `${process.env.HOME ?? ''}/.config/dmapp/models/silero_vad.onnx`,
+    pythonPath: windowsPortable ? join(assistantRoot, 'python', 'python.exe') : `${process.env.HOME ?? ''}/.config/dmapp/assistant-venv/bin/python`,
+    modelDir: windowsPortable ? join(assistantRoot, 'models', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8') : `${process.env.HOME ?? ''}/.config/dmapp/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`,
+    vadModel: windowsPortable ? join(assistantRoot, 'models', 'silero_vad.onnx') : `${process.env.HOME ?? ''}/.config/dmapp/models/silero_vad.onnx`,
     micDevice: 'auto',
     sysDevice: 'auto',
     autoStartWithSession: true,
@@ -98,6 +102,12 @@ export function getSettings(): AppSettings {
       discord: { ...DEFAULT_SETTINGS.discord },
       assistant: { ...DEFAULT_SETTINGS.assistant }
     }
+  }
+  if (windowsPortable) {
+    if (!existsSync(cache!.workspaceRoot)) cache!.workspaceRoot = DEFAULT_SETTINGS.workspaceRoot
+    cache!.assistant.pythonPath = DEFAULT_SETTINGS.assistant.pythonPath
+    cache!.assistant.modelDir = DEFAULT_SETTINGS.assistant.modelDir
+    cache!.assistant.vadModel = DEFAULT_SETTINGS.assistant.vadModel
   }
   return cache!
 }

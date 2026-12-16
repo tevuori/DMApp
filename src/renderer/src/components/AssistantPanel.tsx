@@ -66,6 +66,8 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [segments, setSegments] = useState<LiveSegment[]>([])
   const [busy, setBusy] = useState(false)
+  const [clearBusy, setClearBusy] = useState(false)
+  const clearedThrough = useRef(0)
   const [follow, setFollow] = useState(true)
   const [hints, setHints] = useState<AssistantHint[]>([])
   const [hintBusy, setHintBusy] = useState(false)
@@ -93,20 +95,29 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
     setMatchCursor(-1)
     setBookmarkedIds(new Set())
     setPcs([])
-    if (!campaignId) return
+    let cancelled = false
+    clearedThrough.current = 0
     setSegments([])
-    window.api.listPcs(campaignId).then(setPcs).catch(() => setPcs([]))
+    setHints([])
+    if (!campaignId) return
+    window.api.listPcs(campaignId).then((rows) => { if (!cancelled) setPcs(rows) }).catch(() => {})
     window.api
       .assistantSegments(campaignId, { limit: 200 })
-      .then((rows) => setSegments(rows.map((r) => ({ id: r.id, source: r.source, t0: r.t0, t1: r.t1, text: r.text, wall: r.wall || r.ts }))))
-    window.api.assistantHints(campaignId).then(setHints)
+      .then((rows) => {
+        if (cancelled) return
+        setSegments((prev) => [...new Map([...rows.map((r) => ({ ...r, wall: r.wall || r.ts })), ...prev]
+          .filter((r) => r.id > clearedThrough.current).map((r) => [r.id, r])).values()]
+          .sort((a, b) => a.id - b.id).slice(-600))
+      }).catch(() => { if (!cancelled) setNotice('Přepis se nepodařilo načíst.') })
+    window.api.assistantHints(campaignId).then((rows) => { if (!cancelled) setHints(rows) })
+    return () => { cancelled = true }
   }, [campaignId])
 
   // live push events
   useEffect(() => {
     const offSeg = window.api.onAssistantSegment((seg) => {
       setSegments((prev) => {
-        if (prev.some((s) => s.id === seg.id)) return prev
+        if (!campaignId || seg.id <= clearedThrough.current || prev.some((s) => s.id === seg.id)) return prev
         const next = [...prev, seg]
         return next.length > 600 ? next.slice(next.length - 600) : next
       })
@@ -127,10 +138,28 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       offBusy()
       offCont()
     }
-  }, [])
+  }, [campaignId])
+
+  const clearTranscript = async (): Promise<void> => {
+    if (!campaignId || clearBusy || !segments.length) return
+    const throughId = Math.max(...segments.map((s) => s.id))
+    if (!window.confirm('Trvale vymazat dosavadní přepis této kampaně? Nové věty se budou dál přidávat. Nápovědy, paměť a poznámky v logu zůstanou zachované.')) return
+    setClearBusy(true)
+    try {
+      await window.api.assistantClearTranscript(campaignId, throughId)
+      clearedThrough.current = throughId
+      setSegments((prev) => prev.filter((s) => s.id > throughId))
+      setMatchCursor(-1)
+      setFollow(true)
+    } catch {
+      setNotice('Přepis se nepodařilo vymazat.')
+    } finally {
+      setClearBusy(false)
+    }
+  }
 
   const filteredSegments = useMemo(
-    () => filterTranscriptSegments(segments, sourceFilter),
+    () => filterTranscriptSegments(segments, sourceFilter).slice().sort((a, b) => b.id - a.id),
     [segments, sourceFilter]
   )
   const searchMatchIds = useMemo(
@@ -165,14 +194,14 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   // auto-scroll — only when following (user hasn't scrolled up or jumped to a hit)
   useEffect(() => {
     if (follow && feedRef.current) {
-      feedRef.current.scrollTop = feedRef.current.scrollHeight
+      feedRef.current.scrollTop = 0
     }
-  }, [filteredSegments.length, follow])
+  }, [filteredSegments[0]?.id, follow])
 
   const onFeedScroll = (): void => {
     const el = feedRef.current
     if (!el) return
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+    const atBottom = el.scrollTop < 40
     setFollow(atBottom)
   }
 
@@ -746,6 +775,13 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
         </div>
       )}
       <div className="assistant-transcript-tools">
+        <div className="assistant-filter-row">
+          <strong>Přepis session</strong>
+          <span className="muted">Nejnovější nahoře · {segments.length} úseků</span>
+          <button type="button" disabled={!segments.length || clearBusy} onClick={() => void clearTranscript()}>
+            {clearBusy ? 'Mažu…' : 'Vymazat přepis'}
+          </button>
+        </div>
         <div className="assistant-search-row">
           <input
             value={transcriptQuery}
@@ -829,7 +865,7 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       </div>
       {!follow && (
         <button type="button" className="assistant-follow" onClick={() => setFollow(true)}>
-          ↓ skočit na nejnovější
+          ↑ skočit na nejnovější
         </button>
       )}
     </div>

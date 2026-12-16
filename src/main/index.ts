@@ -1,11 +1,20 @@
 import { app, shell, BrowserWindow, protocol, net } from 'electron'
-import { join } from 'path'
+import { join, resolve, relative, isAbsolute } from 'path'
 import { pathToFileURL } from 'url'
+import { mkdirSync } from 'fs'
+
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpc } from './ipc'
 import { getSettings } from './settings'
 import { getDb } from './db'
 import { disposeAssistant } from './assistant/sidecar'
+
+if (process.platform === 'win32' && app.isPackaged) {
+  const root = join(app.getPath('exe'), '..')
+  mkdirSync(join(root, 'data'), { recursive: true })
+  mkdirSync(join(root, 'workspace'), { recursive: true })
+  app.setPath('userData', join(root, 'data'))
+}
 
 // serve workspace files (images, pdf) to renderer via dfile://local/<abs-path>
 protocol.registerSchemesAsPrivileged([
@@ -119,9 +128,11 @@ app.whenReady().then(() => {
   protocol.handle('dfile', (request) => {
     // dfile://local/<url-encoded-absolute-path>
     const url = new URL(request.url)
-    const abs = decodeURIComponent(url.pathname)
+    const decoded = decodeURIComponent(url.pathname)
+    const abs = process.platform === 'win32' ? decoded.replace(/^\/([A-Za-z]:)/, '$1') : decoded
     const root = getSettings().workspaceRoot
-    if (!abs.startsWith(root)) return new Response('forbidden', { status: 403 })
+    const rel = relative(resolve(root), resolve(abs))
+    if (rel === '..' || rel.startsWith('..' + (process.platform === 'win32' ? '\\' : '/')) || isAbsolute(rel)) return new Response('forbidden', { status: 403 })
     return net.fetch(pathToFileURL(abs).toString())
   })
 

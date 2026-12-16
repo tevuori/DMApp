@@ -267,6 +267,7 @@ export interface DmApi {
   assistantStart(campaignId: string): Promise<{ ok: boolean; error?: string }>
   assistantStop(): Promise<boolean>
   assistantStatus(): Promise<AssistantStatus>
+  assistantClearTranscript(campaignId: string, throughId: number): Promise<boolean>
   assistantSegments(
     campaignId: string,
     opts?: { sessionId?: number; limit?: number; sinceId?: number }

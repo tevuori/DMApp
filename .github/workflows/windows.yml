@@ -1,0 +1,56 @@
+name: Windows portable
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  portable:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - name: Prepare standalone Python and speech models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force build/windows-runtime/python, build/windows-runtime/models | Out-Null
+          Invoke-WebRequest https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip -OutFile build/windows-runtime/python.zip
+          Expand-Archive build/windows-runtime/python.zip build/windows-runtime/python
+          Set-Content build/windows-runtime/python/python312._pth "python312.zip`n.`nLib/site-packages`nimport site"
+          python -m pip install --only-binary=:all: --target build/windows-runtime/python/Lib/site-packages sherpa-onnx==2.0.4 numpy==1.26.4 soundcard==0.4.5 cffi==1.17.1 pycparser==2.22
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependency installation failed' }
+          Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 -OutFile build/windows-runtime/model.tar.bz2
+          tar -xjf build/windows-runtime/model.tar.bz2 -C build/windows-runtime/models
+          if ($LASTEXITCODE -ne 0) { throw 'Model extraction failed' }
+          Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -OutFile build/windows-runtime/models/silero_vad.onnx
+          & build/windows-runtime/python/python.exe -c "import sherpa_onnx, numpy, soundcard; print('Standalone runtime OK')"
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone runtime failed' }
+      - run: npm run build
+      - run: npx electron-builder --win --x64 --config build/windows.cjs --publish never
+      - name: Smoke test packaged Windows app
+        shell: pwsh
+        run: |
+          $env:DMAPP_SCREENSHOT = "$env:RUNNER_TEMP/smoke.png"
+          $p = Start-Process release/win-unpacked/DMApp.exe -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path $env:DMAPP_SCREENSHOT)) { throw 'Packaged app smoke test failed' }
+          if (!(Test-Path release/win-unpacked/data/dmapp.db)) { throw 'Portable database missing' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DMApp-windows-x64
+          path: release/DMApp-*-windows-x64.zip
+      - name: Publish downloadable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}"
+          gh release create "$tag" release/DMApp-*-windows-x64.zip --target "$GITHUB_SHA" --title "DMApp Windows portable ($tag)" --notes "Windows 10/11 x64. Extract the entire ZIP into a writable folder and launch DMApp.exe. Python and offline speech models are included. Personal data and API keys are not included. Copy your local migration bundle beside DMApp.exe before first launch. Unsigned build; Windows may show a SmartScreen warning. Audio capture requires microphone permission. External AI services require your own credentials; the Linux Gemini browser bridge is not bundled."

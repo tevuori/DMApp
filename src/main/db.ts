@@ -946,6 +946,11 @@ export function insertTranscriptSegment(seg: {
     .lastInsertRowid as number
 }
 
+export function clearTranscriptSegments(campaign: string, throughId: number): void {
+  if (!campaign || !Number.isSafeInteger(throughId) || throughId < 1) throw new Error('Neplatný rozsah přepisu.')
+  getDb().prepare('DELETE FROM transcript_segment WHERE campaign = ? AND id <= ?').run(campaign, throughId)
+}
+
 /** recent segments of a campaign — default cap keeps the assistant context bounded */
 export function listTranscriptSegments(
   campaign: string,

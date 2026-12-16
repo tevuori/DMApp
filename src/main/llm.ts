@@ -80,6 +80,7 @@ async function rawChat(
       body: JSON.stringify({
         model,
         messages: sanitizeMessagesForLlm(messages),
+        ...(model === 'gpt-6-luna' ? { reasoning_effort: 'none' } : {}),
         ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {})
       })
     })
@@ -111,7 +112,7 @@ async function rawChatStream(
     const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: sanitizeMessagesForLlm(messages), stream: true, ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {}) })
+      body: JSON.stringify({ model, messages: sanitizeMessagesForLlm(messages), stream: true, ...(model === 'gpt-6-luna' ? { reasoning_effort: 'none' } : {}), ...(withTools ? { tools: TOOLS, tool_choice: 'auto' } : {}) })
     })
     if (!res.ok || !res.body) {
       const body = await res.text().catch(() => '')

@@ -288,6 +288,8 @@ const api = {
     ipcRenderer.invoke('assistant:start', campaignId),
   assistantStop: () => ipcRenderer.invoke('assistant:stop'),
   assistantStatus: (): Promise<AssistantStatus> => ipcRenderer.invoke('assistant:status'),
+  assistantClearTranscript: (campaignId: string, throughId: number): Promise<boolean> =>
+    ipcRenderer.invoke('assistant:clearTranscript', campaignId, throughId),
   assistantSegments: (
     campaignId: string,
     opts?: { sessionId?: number; limit?: number; sinceId?: number }

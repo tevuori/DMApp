@@ -217,7 +217,7 @@ function handleLine(line: string): void {
     status.sources[src] = state
     if (typeof msg.warn === 'string' && msg.warn) {
       status.sourceWarnings = { ...(status.sourceWarnings ?? {}), [src]: msg.warn }
-    } else if (status.sourceWarnings && state !== 'up') {
+    } else if (status.sourceWarnings && (state !== 'up' || msg.warn === '')) {
       delete status.sourceWarnings[src]
     }
     pushStatus()
@@ -313,7 +313,7 @@ export function stopAssistant(): void {
     }
     const p = proc
     setTimeout(() => {
-      if (p.exitCode === null && !p.killed) p.kill('SIGKILL')
+      if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL')
     }, 3000)
   } else {
     status.state = 'off'
@@ -360,12 +360,14 @@ export function assistantHealthCheck(): { label: string; ok: boolean; detail: st
     detail: vadOk ? cfg.vadModel : `nenalezen: ${cfg.vadModel} — spusť assistant/setup.sh`
   })
 
-  const parec = spawnSync('which', ['parec'], { encoding: 'utf-8' })
+  const parec = process.platform === 'win32'
+    ? spawnSync(cfg.pythonPath, ['-c', 'import soundcard'], { encoding: 'utf-8', timeout: 10000 })
+    : spawnSync('which', ['parec'], { encoding: 'utf-8' })
   const parecOk = parec.status === 0
   items.push({
-    label: 'parec (PipeWire capture)',
+    label: process.platform === 'win32' ? 'WASAPI capture' : 'parec (PipeWire capture)',
     ok: parecOk,
-    detail: parecOk ? parec.stdout.trim() : 'nenalezen — nainstaluj pipewire-utils'
+    detail: parecOk ? 'ok' : process.platform === 'win32' ? 'SoundCard import selhal' : 'nenalezen — nainstaluj pipewire-utils'
   })
 
   // python deps sanity: can the venv import onnxruntime?

@@ -97,6 +97,13 @@ test('assistant hints persist with status workflow and campaign ordering', async
     // …while a different session has an independent one
     const otherSession = db.startSession('c1', 'c1/other.md', 'test')
     assert.equal(db.getAssistantScanState(otherSession), null)
+    db.insertTranscriptSegment({ session_id: null, campaign: 'c2', source: 'mic', t0: 0, t1: 1, text: 'jiná kampaň', wall: '' })
+    db.clearTranscriptSegments('c1', allSegs[0].id)
+    assert.deepEqual(db.listTranscriptSegments('c1').map((s) => s.id), [allSegs[1].id])
+    assert.equal(db.listTranscriptSegments('c2').length, 1)
+    assert.equal(db.getAssistantScanState(sessionId)?.last_segment_id, allSegs[1].id)
+    assert.throws(() => db.clearTranscriptSegments('c1', NaN))
+    assert.throws(() => db.clearTranscriptSegments('', 1))
     db.endSession(otherSession)
   } finally {
     rmSync(userData, { recursive: true, force: true })
