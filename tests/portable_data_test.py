@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -26,7 +27,7 @@ class PortableDataTest(unittest.TestCase):
             except OSError:
                 pass
             db = root / 'original.db'
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn:
                 conn.execute('PRAGMA journal_mode=WAL')
                 conn.execute('CREATE TABLE test (value TEXT)')
                 conn.execute("INSERT INTO test VALUES ('latest')")
@@ -37,7 +38,7 @@ class PortableDataTest(unittest.TestCase):
                     self.assertEqual(set(archive.namelist()), {'data/dmapp.db', 'workspace/c1/campaign.md'})
                     snapshot = root / 'snapshot.db'
                     snapshot.write_bytes(archive.read('data/dmapp.db'))
-                with sqlite3.connect(snapshot) as target:
+                with closing(sqlite3.connect(snapshot)) as target:
                     self.assertEqual(target.execute('SELECT value FROM test').fetchone(), ('latest',))
                 self.assertEqual(conn.execute('SELECT value FROM test').fetchone(), ('latest',))
 

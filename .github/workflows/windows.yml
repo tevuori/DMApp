@@ -34,7 +34,9 @@ jobs:
           curl.exe -fL --retry 3 --max-time 300 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 -o build/windows-runtime/model.tar.bz2
           if ($LASTEXITCODE -ne 0) { throw 'Model download failed' }
           Write-Host 'Extracting offline speech model'
-          tar -xjf build/windows-runtime/model.tar.bz2 -C build/windows-runtime/models
+          7z x build/windows-runtime/model.tar.bz2 -obuild/windows-runtime -y
+          if ($LASTEXITCODE -ne 0) { throw 'Model decompression failed' }
+          7z x build/windows-runtime/model.tar -obuild/windows-runtime/models -y
           if ($LASTEXITCODE -ne 0) { throw 'Model extraction failed' }
           curl.exe -fL --retry 3 --max-time 120 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -o build/windows-runtime/models/silero_vad.onnx
           if ($LASTEXITCODE -ne 0) { throw 'VAD download failed' }

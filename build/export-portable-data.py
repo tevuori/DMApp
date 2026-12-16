@@ -1,4 +1,5 @@
 import argparse
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -12,8 +13,8 @@ def export_data(workspace, database, output):
     roots = [p for p in workspace.iterdir() if (p.is_dir() and (p.name in {'svet', 'data'} or (p.name.startswith('c') and p.name[1:].isdigit()))) or (p.is_file() and p.suffix.lower() in extensions - {'.txt', '.json', '.csv', '.html'})]
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = Path(tmp) / 'dmapp.db'
-        with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as source:
-            with sqlite3.connect(snapshot) as target:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as source:
+            with closing(sqlite3.connect(snapshot)) as target:
                 source.backup(target)
         with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
             archive.write(snapshot, 'data/dmapp.db')
