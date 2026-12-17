@@ -49,6 +49,8 @@ test(
     const userData = mkdtempSync(join(tmpdir(), 'dmapp-rules-pdf-db-test-'))
     const workspace = mkdtempSync(join(tmpdir(), 'dmapp-rules-pdf-ws-test-'))
     process.env.DMAPP_TEST_USERDATA = userData
+    const originalBuiltinDisable = process.env.DMAPP_DISABLE_BUILTIN_RULES
+    process.env.DMAPP_DISABLE_BUILTIN_RULES = '1'
 
     try {
       mkdirSync(join(workspace, 'c1'))
@@ -111,6 +113,8 @@ test(
       assert.equal(stillFailed.skippedPdfFiles, 1)
       assert.ok(stillFailed.errors.some((e) => e.includes('integration-reference.pdf')))
     } finally {
+      if (originalBuiltinDisable === undefined) delete process.env.DMAPP_DISABLE_BUILTIN_RULES
+      else process.env.DMAPP_DISABLE_BUILTIN_RULES = originalBuiltinDisable
       rmSync(userData, { recursive: true, force: true })
       rmSync(workspace, { recursive: true, force: true })
     }

@@ -40,6 +40,8 @@ try {
     ['item', 'Co víme o prstenu s liškou? Nevymýšlej mu magické vlastnosti.'],
     ['hook', 'Navrhni jeden nenásilný hook navazující na Mirkův slib a starou věž.'],
     ['rules', 'Můžu držet koncentraci na dvou kouzlech, když obě vyžadují koncentraci?'],
+    ['rules', 'kolik dmg dává fireball?'],
+    ['rules', 'kolik dmg bere longsword?'],
     ['combat', 'Postava dobrovolně odchází z dosahu nepřítele. Připomeň pravidlo opportunity attack.'],
     ['now', 'Hráči se zasekli u zavřené truhly ve sklepě. Dej jednu krátkou radu pro DMa.']
   ]
@@ -54,6 +56,42 @@ try {
     assert.ok(result.ok, JSON.stringify(results.at(-1)))
     assert.ok(snapshot.cards.length > 0)
   }
+  const namingQuestion = 'Jak se může jmenovat hostinský? Vytvoř krátkou osobnost.'
+  const namingResult = await main.evaluate(({ question }) => window.api.copilotRequest(question, 'npc'), { question: namingQuestion })
+  let snapshot = await main.evaluate(() => window.api.copilotSnapshot())
+  const namingCard = snapshot.cards.at(-1)?.content ?? ''
+  const namingMetric = snapshot.metrics.at(-1)
+  assert.ok(namingResult.ok, JSON.stringify({ namingResult, metric: namingMetric, namingCard }))
+  assert.match(namingCard, /\bjmenuje se\s+\p{Lu}|^[\p{Lu}][\p{Ll}]{2,}(?:\s+[\p{Lu}][\p{Ll}]{2,})?\s*[,:–—-]/iu, `naming answer must contain an actual NPC name: ${namingCard}`)
+  const followupQuestion = `Navazuji na radu: ${namingCard}\nJak vypadá hostinský?`
+  const followupResult = await main.evaluate(({ question }) => window.api.copilotRequest(question, 'npc'), { question: followupQuestion })
+  snapshot = await main.evaluate(() => window.api.copilotSnapshot())
+  const followupCard = snapshot.cards.at(-1)?.content ?? ''
+  assert.ok(followupResult.ok, JSON.stringify({ followupResult, metric: snapshot.metrics.at(-1), followupCard }))
+  assert.notEqual(followupCard.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), namingCard.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), 'follow-up must not re-echo the previous card')
+  const wordsOf = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const longestSharedRun = (leftText, rightText) => {
+    const left = wordsOf(leftText); const right = wordsOf(rightText); let best = 0
+    for (let i = 0; i < left.length; i++) for (let j = 0; j < right.length; j++) {
+      let length = 0
+      while (left[i + length] && left[i + length] === right[j + length]) length++
+      if (length > best) best = length
+    }
+    return best
+  }
+  assert.ok(longestSharedRun(namingCard, followupCard) < 5, `follow-up repeated a long phrase: ${namingCard} -> ${followupCard}`)
+  const fireballResult = results.find(result => result.card?.startsWith('Fireball:'))
+  assert.match(fireballResult?.card ?? '', /8d6 ohnivého poškození/)
+  assert.equal(JSON.parse(fireballResult?.metadata ?? '{}').evidence, 'source')
+  const longswordResult = results.find(result => result.card?.startsWith('Longsword:'))
+  assert.match(longswordResult?.card ?? '', /1d8 sečného poškození jednoručně, 1d10 sečného poškození obouručně/)
+  assert.equal(JSON.parse(longswordResult?.metadata ?? '{}').evidence, 'source')
+  assert.match(results.find(result => result.category === 'hook')?.card ?? '', /slib|mapu|věže/, 'hook must use concrete scene facts')
+  assert.match(results.find(result => result.category === 'now')?.card ?? '', /truhl|prsten/, 'now advice must use concrete scene facts')
+  results.push(
+    { category: 'npc-naming', ...namingResult, metric: namingMetric, card: namingCard, metadata: '' },
+    { category: 'npc-followup', ...followupResult, metric: snapshot.metrics.at(-1), card: followupCard, metadata: '' }
+  )
   const times = results.map(r => r.metric.firstCardMs).filter(t => t !== null).sort((a,b) => a-b)
   const textTimes = results.map(r => r.metric.firstTextMs).filter(t => t !== null).sort((a,b) => a-b)
   const after = await main.evaluate(() => window.api.copilotRuntimeStatus())

@@ -70,6 +70,7 @@ export interface CopilotMetric {
   completionTokens: number
   estimatedUsage: boolean
   error?: string
+  validationFailures?: string[]
 }
 export interface CopilotSnapshot {
   sequence: number
@@ -115,7 +116,26 @@ function plainLead(text: string): string {
 export function hasTerminalPunctuation(text: string): boolean {
   return /[.!?]["'“”»)\]]?$/u.test(text.trim())
 }
-export function sanitizePlainCard(raw: string): string {
+
+const TRAILING_CONNECTORS = new Set(['a', 'ale', 'nebo', 'ze', 'aby', 'kdyz', 's', 'v', 've', 'na', 'o', 'u', 'za', 'pro', 'ze', 'k', 'ke'])
+
+export function completeCopilotSentence(text: string, maxWords = 18): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  if (hasTerminalPunctuation(cleaned)) return cleaned
+  const words = cleaned.split(' ')
+  let bounded = words.length > maxWords ? words.slice(0, maxWords).join(' ') : cleaned
+  if (words.length > maxWords) {
+    const boundary = Math.max(bounded.lastIndexOf(':'), bounded.lastIndexOf(';'), bounded.lastIndexOf(','), bounded.lastIndexOf('—'), bounded.lastIndexOf('–'))
+    if (boundary > Math.floor(bounded.length * 0.45)) bounded = bounded.slice(0, boundary)
+  }
+  const parts = bounded.split(' ').filter(Boolean)
+  while (parts.length > 2 && TRAILING_CONNECTORS.has(foldCopilot(parts.at(-1) ?? ''))) parts.pop()
+  bounded = parts.join(' ').replace(/[\s,;:—–-]+$/u, '').trim()
+  if (!bounded) return ''
+  return hasTerminalPunctuation(bounded) ? bounded : `${bounded}.`
+}
+export function sanitizePlainCard(raw: string, preserveMultiSentence = false): string {
   let text = plainLead(raw)
     .replace(/^[\s>*\-•]+/, '')
     .replace(/^(?:(?:přímo reagující|konkrétní|krátká|užitečná)\s+)?(?:odpověď|rada|nápověda|věta)\s*[:\-–—]\s*/iu, '')
@@ -125,7 +145,7 @@ export function sanitizePlainCard(raw: string): string {
   if (!text || ['mlc', 'mlcim', 'zadna rada', 'zadna relevantni rada', 'nic'].includes(folded)) return ''
   if (text.startsWith('{') || text.startsWith('[') || text.includes('```')) return ''
   const end = text.match(/[.!?]["'“”»)\]]?(?=\s|$)/u)
-  if (end?.index !== undefined) text = text.slice(0, end.index + end[0].length)
+  if (!preserveMultiSentence && end?.index !== undefined) text = text.slice(0, end.index + end[0].length)
   text = text.replace(/\s+/g, ' ').trim()
   if (text.length < 4 || text.length > 260 || !hasTerminalPunctuation(text)) return ''
   return text.slice(0, 240)
@@ -138,35 +158,137 @@ export function wordStems(text: string): Set<string> {
 export function extractRuleSentence(text: string, query: string): string | null {
   const needed = wordStems(query)
   const pieces = text.split(/\n+|(?<=[.!?])\s+/u)
+    .filter(piece => !/^#{1,6}\s/.test(piece.trim()))
     .map(piece => piece.replace(/^[\s>*\-•]+/u, '').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim())
     .filter(Boolean)
-  const best = pieces.map((piece, index) => {
-    const available = wordStems(piece)
-    const overlap = [...needed].filter(word => available.has(word)).length
-    return { piece, index, overlap }
-  }).sort((a, b) => b.overlap - a.overlap || a.index - b.index)[0]
-  if (!best || best.overlap < 2 || best.piece.length > 240 || !hasTerminalPunctuation(best.piece)) return null
-  return best.piece
+  const candidates: { piece: string; index: number; span: number; overlap: number }[] = []
+  for (let index = 0; index < pieces.length; index++) {
+    for (let span = 1; span <= 3 && index + span <= pieces.length; span++) {
+      const piece = pieces.slice(index, index + span).join(' ')
+      if (piece.length > 240 || !hasTerminalPunctuation(piece)) continue
+      const available = wordStems(piece)
+      const overlap = [...needed].filter(word => available.has(word)).length
+      candidates.push({ piece, index, span, overlap })
+    }
+  }
+  const eligible = candidates.filter(candidate => candidate.overlap >= 2)
+  const density = (candidate: { overlap: number; span: number }): number => candidate.overlap / candidate.span
+  const best = eligible.sort((a, b) => density(b) - density(a) || b.overlap - a.overlap || a.span - b.span || a.index - b.index)[0]
+  return best?.piece ?? null
 }
+
+const DAMAGE_FILLER_TOKENS = new Set([
+  'kolik', 'dmg', 'damage', 'poskozeni', 'poskozuje', 'zraneni', 'zrani', 'dava', 'davaji', 'bere', 'zpusobi',
+  'zpusobuje', 'jake', 'jaky', 'jaka', 'jak', 'je', 'ma', 'mit', 'kouzlo', 'kouzla', 'spell', 'zbran', 'zbrane',
+  'weapon', 'prosim', 'asistente', 'kopilote', 'rekni', 'odpovez', 'presne', 'strucne'
+])
+
+function titleCaseSubject(subject: string): string {
+  return subject.split(/\s+/).map(part => part.charAt(0).toLocaleUpperCase('cs-CZ') + part.slice(1)).join(' ')
+}
+
+export function damageFactSubject(question: string): string | null {
+  const folded = foldCopilot(question)
+  if (/\bfire\s*ball\b/.test(folded)) return 'Fireball'
+  if (/\blong\s*sword\b|\bdlouh\w*\s+mec\b/u.test(folded)) return 'Longsword'
+  const tokens = folded.split(/[^\p{L}\p{N}]+/u)
+    .filter(token => token.length > 2 && !DAMAGE_FILLER_TOKENS.has(token))
+  if (!tokens.length) return null
+  return titleCaseSubject(tokens.slice(-2).join(' '))
+}
+
+export function isDamageFactQuery(question: string): boolean {
+  const folded = foldCopilot(question)
+  return /\b(?:dmg|damage|poskoz\w*|zran\w*)\b/u.test(folded) && !!damageFactSubject(question)
+}
+
+export interface DamageFact {
+  subject: string
+  answer: string
+  evidenceSentence: string
+}
+
+const DAMAGE_TYPE_GENITIVE_CS: Record<string, string> = {
+  acid: 'kyselinového', bludgeoning: 'drtivého', cold: 'chladného', fire: 'ohnivého', force: 'silového',
+  lightning: 'bleskového', necrotic: 'nekrotického', piercing: 'bodného', poison: 'jedového',
+  psychic: 'psychického', radiant: 'paprskového', slashing: 'sečného', thunder: 'hromového'
+}
+
+function damageAmountCs(dice: string, type = ''): string {
+  const genitive = DAMAGE_TYPE_GENITIVE_CS[foldCopilot(type)]
+  return `${dice}${genitive ? ` ${genitive}` : ''} poškození`
+}
+
+function formatDamageFactAnswer(subject: string, sentence: string, wholeText: string): string {
+  const cells = sentence.split('|').map(cell => cell.trim()).filter(Boolean)
+  if (cells.length >= 3 && /^\d+d\d+/u.test(cells[1] ?? '')) {
+    const weapon = (cells[1] ?? '').match(/^(\d+d\d+)\s*([A-Za-z-]+)?/u)
+    const versatile = cells.slice(2).join(' ').match(/versatile\s*\((\d+d\d+)\)/iu)
+    if (!weapon) return ''
+    return `${subject}: ${damageAmountCs(weapon[1], weapon[2] ?? '')} jednoručně${versatile ? `, ${damageAmountCs(versatile[1], weapon[2] ?? '')} obouručně` : ''}.`
+  }
+  const dice = sentence.match(/\b(\d+d\d+(?:\s*[+-]\s*\d+)?)\s*([A-Za-z-]+)?\s+damage/iu)
+  const base = dice ? damageAmountCs(dice[1].replace(/\s+/g, ''), dice[2] ?? '') : ''
+  if (!base) return ''
+  const foldedSentence = foldCopilot(sentence)
+  const upcast = wholeText.match(/damage\s+increases\s+by\s+(\d+d\d+)/iu)
+  const suffix = upcast ? `; vyšší slot +${upcast[1]}` : ''
+  if (/failed save/u.test(foldedSentence) && /half/u.test(foldedSentence)) {
+    return `${subject}: ${base} při neúspěšném ZH, polovina při úspěchu${suffix}.`
+  }
+  return `${subject}: ${base}${suffix}.`
+}
+
+export function extractDamageFact(text: string, query: string, heading = ''): DamageFact | null {
+  if (!isDamageFactQuery(query)) return null
+  const subject = damageFactSubject(query)
+  if (!subject) return null
+  const haystack = foldCopilot(`${heading}\n${text}`)
+  if (!haystack.includes(foldCopilot(subject))) return null
+  const pieces = text.split(/\n+|(?<=[.!?])\s+/u)
+    .map(piece => piece.replace(/^[\s>*\-•]+/u, '').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  const evidence = pieces.find(piece => /\b\d+d\d+(?:\s*[+-]\s*\d+)?\b/u.test(piece)
+    && /\b(?:damage|slashing|piercing|bludgeoning|fire|cold|poison|acid|necrotic|radiant|poskoz\w*|zran\w*)\b/iu.test(piece))
+  if (!evidence || evidence.length > 320) return null
+  const answer = formatDamageFactAnswer(subject, evidence, text)
+  if (!answer || answer.length > 240) return null
+  return { subject, answer, evidenceSentence: evidence }
+}
+export function mechanicalClaims(text: string): string[] {
+  return [...text.matchAll(/\b\d+d\d+(?:\s*[+-]\s*\d+)?|\b\d+\s+(?:bod[\p{L}\p{N}_]*\s+(?:škody|poskozeni|poškození|zraneni|zranění)|damage\b)|[+-]\s*\d+\s*(?:bonus|bonusem|k\s+(?:zásahu|zasahu|poškození|poskozeni))/giu)]
+    .map(match => match[0].replace(/\s+/g, ' ').trim())
+}
+
+export function unsupportedMechanicalClaims(content: string, sourceTexts: string[]): string[] {
+  const compact = (text: string): string => foldCopilot(text).replace(/\s+/g, '')
+  const sources = sourceTexts.map(compact)
+  return mechanicalClaims(content).filter(claim => {
+    const needle = compact(claim)
+    return !sources.some(source => source.includes(needle))
+  })
+}
+
 export function inferCardEvidence(content: string, sources: CopilotSource[], category: CopilotCategory, question = ''): { evidence: CopilotEvidence; sources: CopilotSource[] } {
   const foldedContent = foldCopilot(content)
-  const verbatim = sources.filter(source => source.file && foldCopilot(source.text).includes(foldedContent)).slice(0, 3)
+  const sourceText = (source: CopilotSource): string => `${source.heading ?? ''}\n${source.text}`
+  const verbatim = sources.filter(source => source.file && foldCopilot(sourceText(source)).includes(foldedContent)).slice(0, 3)
   if (verbatim.length) return { evidence: 'source', sources: verbatim }
   const needed = wordStems(content)
   const ranked = sources.map(source => {
-    const available = wordStems(source.text)
+    const available = wordStems(sourceText(source))
     const overlap = [...needed].filter(word => available.has(word)).length
     return { source, overlap, ratio: needed.size ? overlap / needed.size : 0 }
   }).sort((a, b) => b.overlap - a.overlap || b.ratio - a.ratio)
   const refs = ranked.filter(item => item.overlap > 0).slice(0, 3).map(item => item.source)
   const best = ranked[0]
-  const asksForIdea = /\b(navrh|napad|replik|improviz|inspirac|hook)\p{L}*/u.test(foldCopilot(question))
+  const asksForIdea = /\b(navrh|napad|replik|improviz|inspirac|hook|vytvor|vymysl|jmenov|osobnost|reagov|zahraj|encounter|rvacka|plan|rad|porad|pomoc)\p{L}*/u.test(foldCopilot(question))
   if (asksForIdea || category === 'hook' || category === 'readaloud') return { evidence: 'idea', sources: refs }
   if (best?.overlap >= 4 && best.ratio >= 0.5) return { evidence: 'source', sources: refs }
   if (best?.overlap >= 2 && best.ratio >= 0.18) return { evidence: 'idea', sources: refs }
   return { evidence: 'uncertain', sources: refs }
 }
-export function parseCard(line: string, sources: CopilotSource[], fallbackCategory: CopilotCategory = 'now', question = ''): ParsedCopilotCard | null {
+export function parseCard(line: string, sources: CopilotSource[], fallbackCategory: CopilotCategory = 'now', question = '', preserveMultiSentence = false): ParsedCopilotCard | null {
   const trimmed = line.trim()
   if (trimmed.startsWith('{')) {
     try {
@@ -182,7 +304,7 @@ export function parseCard(line: string, sources: CopilotSource[], fallbackCatego
       return { content: content.trim().slice(0, 240), category, evidence, sources: refs }
     } catch { return null }
   }
-  const content = sanitizePlainCard(trimmed)
+  const content = sanitizePlainCard(trimmed, preserveMultiSentence)
   if (!content) return null
   const inferred = inferCardEvidence(content, sources, fallbackCategory, question)
   return { content, category: fallbackCategory, evidence: inferred.evidence, sources: inferred.sources }

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
 import type { FSWatcher } from 'fs'
 import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery } from './campaigns'
 import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
-import { refreshRulesIndex, searchRulesReference } from './rulesIndex'
+import { refreshRulesIndex, searchRulesReference, resolveBuiltinRulesReference } from './rulesIndex'
 import { removeSectionFromText } from './sections'
 import { getSettings, maskSettingsForRenderer, saveSettings } from './settings'
 import { llmAgentChat, llmChat } from './llm'
@@ -876,6 +876,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, ensureWindow?
   })
   ipcMain.handle('copilot:source', async (event, file: string) => {
     trusted(event)
+    const builtin = typeof file === 'string' ? resolveBuiltinRulesReference(file) : null
+    if (builtin) {
+      await shell.openPath(builtin)
+      return true
+    }
     if (typeof file !== 'string' || !resolveInWorkspace(file)) throw new Error('Neplatný zdroj.')
     const main = getWindow() ?? ensureWindow?.()
     if (!main) throw new Error('Hlavní okno není dostupné.')

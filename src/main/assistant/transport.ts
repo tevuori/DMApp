@@ -8,6 +8,9 @@ export interface StreamOptions {
   signal?: AbortSignal
   maxTokens?: number
   stop?: string[]
+  temperature?: number
+  frequencyPenalty?: number
+  presencePenalty?: number
   chatTemplateKwargs?: Record<string, unknown>
   firstTokenTimeoutMs?: number
   timeoutMs?: number
@@ -36,7 +39,7 @@ export async function streamCompletion(messages: ChatMessage[], options: StreamO
       method: 'POST', signal: controller.signal, redirect: 'error',
       headers: { 'Content-Type': 'application/json', ...(options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {}) },
       body: JSON.stringify({ model: options.model, messages: sanitizeMessagesForLlm(messages), stream: true,
-        stream_options: { include_usage: true }, max_tokens: options.maxTokens ?? 250, temperature: 0.2, ...(options.stop?.length ? { stop: options.stop } : {}),
+        stream_options: { include_usage: true }, max_tokens: options.maxTokens ?? 250, temperature: options.temperature ?? 0.2, frequency_penalty: options.frequencyPenalty ?? 0, presence_penalty: options.presencePenalty ?? 0, ...(options.stop?.length ? { stop: options.stop } : {}),
         ...(options.chatTemplateKwargs ? { chat_template_kwargs: options.chatTemplateKwargs } : {}) })
     })
     if (!response.ok) throw new Error(`Model HTTP ${response.status}`)

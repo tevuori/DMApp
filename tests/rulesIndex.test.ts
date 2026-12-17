@@ -16,6 +16,8 @@ test('rules reference index: incremental chunks, source ranking, PDF cache and m
   const userData = mkdtempSync(join(tmpdir(), 'dmapp-rules-db-test-'))
   const workspace = mkdtempSync(join(tmpdir(), 'dmapp-rules-ws-test-'))
   const originalPath = process.env.PATH ?? ''
+  const originalBuiltinDisable = process.env.DMAPP_DISABLE_BUILTIN_RULES
+  process.env.DMAPP_DISABLE_BUILTIN_RULES = '1'
   process.env.DMAPP_TEST_USERDATA = userData
   // Hide the system converter before the module probes it. Markdown must keep
   // working and cached PDF conversions must still be usable.
@@ -202,6 +204,8 @@ test('rules reference index: incremental chunks, source ranking, PDF cache and m
     assert.equal(deleted.hits.length, 0)
   } finally {
     process.env.PATH = originalPath
+    if (originalBuiltinDisable === undefined) delete process.env.DMAPP_DISABLE_BUILTIN_RULES
+    else process.env.DMAPP_DISABLE_BUILTIN_RULES = originalBuiltinDisable
     rmSync(userData, { recursive: true, force: true })
     rmSync(workspace, { recursive: true, force: true })
   }

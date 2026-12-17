@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { existsSync, readFileSync, statSync } from 'fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
+import { join, relative, isAbsolute } from 'path'
 import { IGNORED_DIRS, scanDir } from './campaigns'
 import { getDb } from './db'
 import { getSettings } from './settings'
@@ -51,6 +52,49 @@ const RULES_INDEX_FORMAT_VERSION = 3
 const MAX_NEW_PDF_CONVERSIONS_PER_REFRESH = 4
 const MAX_STATUS_ERRORS = 4
 const FALLBACK_ROW_CAP = 5000
+const BUILTIN_RULES_PREFIX = 'srd-5e2024'
+const BUILTIN_RULE_FILES = new Set(['spells.md', 'equipment.md', 'playing-the-game.md', 'rules-glossary.md'])
+
+/** Locate the small bundled CC-BY SRD reference. In development/tests it lives
+ * in the repository; in the AppImage electron-builder copies it beneath
+ * process.resourcesPath. The corpus is deliberately tiny (rules, equipment,
+ * spells) compared with a full web/PDF rulebook, but it gives the copilot a
+ * deterministic baseline when the user's workspace does not contain one. */
+export function builtinRulesReferenceRoot(): string | null {
+  if (process.env.DMAPP_DISABLE_BUILTIN_RULES === '1') return null
+  const candidates = [
+    ...(process.resourcesPath ? [join(process.resourcesPath, 'assistant', 'reference', BUILTIN_RULES_PREFIX)] : []),
+    join(process.cwd(), 'assistant', 'reference', BUILTIN_RULES_PREFIX),
+    join(__dirname, '..', '..', 'assistant', 'reference', BUILTIN_RULES_PREFIX)
+  ]
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate) && statSync(candidate).isDirectory()) return candidate
+    } catch {
+      /* try the next packaging/development location */
+    }
+  }
+  return null
+}
+
+/** Resolve a citation emitted from the bundled corpus. The prefix is virtual;
+ * it is intentionally not a workspace-relative path. */
+export function resolveBuiltinRulesReference(rel: string): string | null {
+  const prefix = `${BUILTIN_RULES_PREFIX}/`
+  if (!rel.startsWith(prefix) || rel.includes('..')) return null
+  const root = builtinRulesReferenceRoot()
+  if (!root) return null
+  const abs = join(root, rel.slice(prefix.length))
+  try {
+    const realRoot = realpathSync(root)
+    const realAbs = realpathSync(abs)
+    const relInside = relative(realRoot, realAbs)
+    if (relInside === '..' || relInside.startsWith('../') || isAbsolute(relInside)) return null
+    return realAbs
+  } catch {
+    return null
+  }
+}
 
 // dm-screen directories are tooling noise for the campaign sidebar, but they are
 // first-class rules references for this retrieval layer.
@@ -118,6 +162,24 @@ async function detectPdftotext(): Promise<boolean> {
     pdftotextAvailability = false
   }
   return pdftotextAvailability
+}
+
+function scanBuiltinRulesFiles(): ClassifiedSource[] {
+  const root = builtinRulesReferenceRoot()
+  if (!root) return []
+  return scanDir(root, '.', 0, { ignoredDirs: new Set(), ignoredDirPrefixes: [] })
+    .filter((file) => file.kind === 'markdown' && BUILTIN_RULE_FILES.has(file.name))
+    .map((file) => ({
+      file: { ...file, rel: `${BUILTIN_RULES_PREFIX}/${file.rel}` },
+      kind: file.kind as RulesSourceKind,
+      classification: {
+        ownerCampaign: '.',
+        ruleLike: true,
+        eligible: true,
+        scope: 'global' as const,
+        priority: 1
+      }
+    }))
 }
 
 function scanRulesFiles(root: string, campaign: string): ClassifiedSource[] {
@@ -365,7 +427,7 @@ async function refreshRulesIndexUncached(campaign: string): Promise<RulesIndexSt
     status.errors = [`workspace root není dostupný: ${root}`]
     return status
   }
-  const scanned = scanRulesFiles(root, campaign)
+  const scanned = [...scanRulesFiles(root, campaign), ...scanBuiltinRulesFiles()]
   const eligible = scanned.filter((s) => s.classification.eligible).sort(compareSources(campaign))
   const db = getDb()
   const known = new Map(

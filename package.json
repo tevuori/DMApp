@@ -43,6 +43,10 @@
       {
         "from": "assistant/stt_sidecar.py",
         "to": "assistant/stt_sidecar.py"
+      },
+      {
+        "from": "assistant/reference",
+        "to": "assistant/reference"
       }
     ]
   },

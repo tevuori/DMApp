@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { cardDraft, extractRuleSentence, parseCard, transcriptLabel } from '../../../shared/copilot'
+import { cardDraft, completeCopilotSentence, extractDamageFact, extractRuleSentence, isDamageFactQuery, mechanicalClaims, parseCard, transcriptLabel, unsupportedMechanicalClaims } from '../../../shared/copilot'
 import { CopilotScheduler } from '../../../main/assistant/scheduler'
 import { streamCompletion } from '../../../main/assistant/transport'
 
@@ -21,7 +21,11 @@ describe('copilot card validation', () => {
     expect(card?.sources.map(s => s.id)).toEqual(['S1'])
     expect(parseCard('MLČ', [source], 'now')).toBeNull()
     expect(parseCard('Mirek řekne: „Nechci tam jít.“', [source], 'npc')?.content).toBe('Mirek řekne: „Nechci tam jít.“')
+    expect(parseCard('První fakt. Druhý fakt.', [source], 'item')?.content).toBe('První fakt.')
+    expect(parseCard('První fakt. Druhý fakt.', [source], 'item', '', true)?.content).toBe('První fakt. Druhý fakt.')
     expect(parseCard('Navrhni nenásilnou stopu ke staré věži.', [], 'hook', 'Navrhni hook')?.evidence).toBe('idea')
+    expect(parseCard('Mirek: je opatrný a skrývá strach.', [source], 'npc', 'Jak se může jmenovat hostinský? Vytvoř krátkou osobnost.')?.evidence).toBe('idea')
+    expect(parseCard('Zkus otevřít truhlu klíčem, který Mirek tajně má.', [source], 'now', 'Hráči se zasekli u truhly. Dej jednu krátkou radu.')?.evidence).toBe('idea')
     const rule = { id: 'S2', file: 'rules.md', text: 'Při dobrovolném opuštění dosahu nepřítele může nepřítel použít reakci na příležitostný útok. Akce Disengage tomu brání.', ruleLike: true }
     expect(parseCard('Při dobrovolném opuštění dosahu nepřítele může nepřítel použít reakci na příležitostný útok.', [rule], 'combat', 'Dej bojovou inspiraci nebo pravidlovou pomoc')?.evidence).toBe('source')
   })
@@ -35,6 +39,29 @@ describe('copilot card validation', () => {
     const source = 'Neužitá věta o boji. Pokud sesíláš jiné kouzlo vyžadující koncentraci, tvoje koncentrace na předchozí kouzlo končí. Další poznámka.'
     expect(extractRuleSentence(source, 'Můžu držet koncentraci na dvou kouzlech?')).toBe('Pokud sesíláš jiné kouzlo vyžadující koncentraci, tvoje koncentrace na předchozí kouzlo končí.')
     expect(extractRuleSentence('Krátký nesouvisející text.', 'opportunity attack')).toBeNull()
+    const distributed = 'Hostinský Mirek je bývalý hraničář. Ztratil mapu staré věže a nechce, aby hráči věděli o jeho strachu ze sklepa. Družina mu slíbila pomoci.'
+    expect(extractRuleSentence(distributed, 'navazujici mirkuv slib starou vez')).toBe('Ztratil mapu staré věže a nechce, aby hráči věděli o jeho strachu ze sklepa. Družina mu slíbila pomoci.')
+    const cellar = 'Ve sklepě je prsten s liškou a zavřená truhla. Prsten je rodinná památka, nemá známé magické schopnosti.'
+    expect(extractRuleSentence(cellar, 'hraci zasekli zavrene truhly sklepe radu')).toBe('Ve sklepě je prsten s liškou a zavřená truhla.')
+  })
+  it('extracts spell and weapon damage facts without inventing numbers', () => {
+    const fireball = 'A bright streak flashes from you. Each creature in a 20-foot-radius Sphere centered on that point makes a Dexterity saving throw, taking 8d6 Fire damage on a failed save or half as much damage on a successful one. Flammable objects start burning.\nUsing a Higher-Level Spell Slot. The damage increases by 1d6 for each spell slot level above 3.'
+    const fire = extractDamageFact(fireball, 'kolik dmg dává fireball', 'Spells › Fireball')
+    expect(isDamageFactQuery('kolik dmg dává fireball')).toBe(true)
+    expect(fire?.answer).toBe('Fireball: 8d6 ohnivého poškození při neúspěšném ZH, polovina při úspěchu; vyšší slot +1d6.')
+    const row = '| Longsword | 1d8 Slashing | Versatile (1d10) | Sap | 3 lb. | 15 GP |'
+    expect(extractDamageFact(row, 'kolik dmg bere longsword', 'Equipment › Weapons')?.answer).toBe('Longsword: 1d8 sečného poškození jednoručně, 1d10 sečného poškození obouručně.')
+    expect(extractDamageFact('- Fireball použít jen když je zahnaný do kouta.', 'kolik dmg dává fireball', 'Taktika')).toBeNull()
+  })
+  it('detects invented dice and numeric damage claims', () => {
+    expect(mechanicalClaims('Fireball způsobí 12 bodů škody (1d6 + 10).')).toEqual(['12 bodů škody', '1d6 + 10'])
+    expect(unsupportedMechanicalClaims('Fireball způsobí 12 bodů škody (1d6 + 10).', ['Fireball deals 8d6 Fire damage.'])).toHaveLength(2)
+    expect(unsupportedMechanicalClaims('Fireball: 8d6 Fire damage; vyšší slot +1d6.', ['taking 8d6 Fire damage; damage increases by 1d6'])).toHaveLength(0)
+  })
+  it('salvages a bounded sentence instead of dropping a nearly complete answer', () => {
+    expect(completeCopilotSentence('Hostinský Mirek se usměje a ukáže na základnu věže: „Zkoušel jsem to s prvním prstenem a pak ještě jednou znovu')).toBe('Hostinský Mirek se usměje a ukáže na základnu věže.')
+    expect(completeCopilotSentence('Mirek zaváhá a')).toBe('Mirek zaváhá.')
+    expect(completeCopilotSentence('Hotová věta.')).toBe('Hotová věta.')
   })
   it('does not invent speakers at a shared microphone', () => {
     expect(transcriptLabel('mic', 'table')).not.toContain('DM')
