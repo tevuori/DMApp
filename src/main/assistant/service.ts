@@ -7,7 +7,9 @@ import {
 } from '../db'
 import { getSettings } from '../settings'
 import { refreshLoreIndex } from '../loreIndex'
-import { refreshRulesIndex } from '../rulesIndex'
+import { builtinRulesReferenceRoot, refreshRulesIndex } from '../rulesIndex'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { cardDraft, cardMeta, completeCopilotSentence, extractDamageFact, extractRuleSentence, foldCopilot, hasTerminalPunctuation, isDamageFactQuery, parseCard, unsupportedMechanicalClaims, wordStems, type CopilotCategory, type CopilotMetric, type CopilotSnapshot, type CopilotEvidence } from '../../shared/copilot'
 import type { AssistantHint, AssistantHintKind, ContinuousState, TranscriptSegment } from '../../shared/types'
 import { buildCopilotContext, inferAutoQuestion, retrievalFocusTerms, retrievalQueries } from './context'
@@ -204,6 +206,147 @@ async function exclusive<T>(work: () => Promise<T>): Promise<T> {
   activeTask = task
   try { return await task } finally { if (activeTask === task) activeTask = null }
 }
+interface NpcSpellcasting {
+  file: string
+  dc: string | null
+  hit: string | null
+  levels: { label: string; slots: string; spells: string[] }[]
+  evidenceText: string
+  displayName?: string | null
+}
+
+const SPELL_LINE = /^[-*\s]*(cantrips\s*\(at will\)|(\d+)(?:st|nd|rd|th) level\s*\((\d+\s*slots?|at will)\))\s*:\s*(.+)$/i
+
+/** Spellcasting extraction straight from the line-based lore index. A spell list is
+ * attributed to an NPC when the nearest preceding h1/h2 heading contains its name —
+ * this is how statblocks like `## Mage / Vaelor` are structured in campaign notes. */
+function npcSpellcastingBlock(campaign: string, npcName: string): NpcSpellcasting | null {
+  const db = getDb()
+  const foldedName = foldCopilot(npcName)
+  if (!foldedName) return null
+  const rows = db.prepare(
+    `SELECT text, file, line_no FROM lore_fts WHERE campaign = ? AND (text LIKE '%level (%' OR text LIKE '%at will):%' OR text LIKE '%at will%:%') ORDER BY file, line_no`
+  ).all(campaign) as { text: string; file: string; line_no: number }[]
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (!SPELL_LINE.test(row.text) || seen.has(`${row.file}:${row.line_no}`)) continue
+    seen.add(`${row.file}:${row.line_no}`)
+    const headings = db.prepare(
+      `SELECT line_no, text FROM lore_fts WHERE campaign = ? AND file = ? AND line_no <= ? AND text LIKE '#%' ORDER BY line_no DESC LIMIT 40`
+    ).all(campaign, row.file, row.line_no) as { line_no: number; text: string }[]
+    let owner: { line_no: number; text: string } | null = null
+    for (const h of headings) {
+      const level = h.text.match(/^#+/)?.[0].length ?? 9
+      if (level <= 2) { owner = h; break }
+    }
+    if (!owner || !foldCopilot(owner.text).includes(foldedName)) continue
+    const following = db.prepare(
+      `SELECT line_no, text FROM lore_fts WHERE campaign = ? AND file = ? AND line_no > ? AND text LIKE '#%' ORDER BY line_no ASC LIMIT 60`
+    ).all(campaign, row.file, owner.line_no) as { line_no: number; text: string }[]
+    let end = Number.MAX_SAFE_INTEGER
+    for (const h of following) {
+      const level = h.text.match(/^#+/)?.[0].length ?? 9
+      if (level <= 2) { end = h.line_no; break }
+    }
+    const sectionRows = db.prepare(
+      `SELECT line_no, text FROM lore_fts WHERE campaign = ? AND file = ? AND line_no > ? AND line_no < ? ORDER BY line_no ASC`
+    ).all(campaign, row.file, owner.line_no, end) as { line_no: number; text: string }[]
+    const levels: NpcSpellcasting['levels'] = []
+    let dc: string | null = null
+    let hit: string | null = null
+    const evidenceLines: string[] = []
+    for (const line of sectionRows) {
+      const match = line.text.match(SPELL_LINE)
+      if (match) {
+        const spells = match[4].replace(/[.\s]+$/u, '').split(',').map(spell => spell.trim()).filter(Boolean)
+        if (spells.length) {
+          levels.push({ label: match[2] ? `${match[2]} level` : 'cantrips', slots: match[3] ?? 'at will', spells })
+          evidenceLines.push(line.text)
+        }
+        continue
+      }
+      if (dc === null && /spell save dc/i.test(line.text)) {
+        dc = line.text.match(/spell save dc\s*(\d+)/i)?.[1] ?? null
+        hit = line.text.match(/([+\u2212-]\d+)\s*to hit/i)?.[1] ?? null
+        if (dc) evidenceLines.push(line.text)
+      }
+    }
+    if (levels.length) {
+      const displayName = owner.text.replace(/^#+\s*/, '').split(/[^\p{L}\p{N}]+/u)
+        .find(word => foldCopilot(word) === foldedName || (foldedName.length >= 4 && foldCopilot(word).startsWith(foldedName)))
+      return { file: row.file, dc, hit, levels, evidenceText: evidenceLines.join('\n'), displayName: displayName ?? null }
+    }
+  }
+  return null
+}
+
+let cachedSpellNames: Set<string> | null = null
+function knownSpellNames(): Set<string> {
+  if (cachedSpellNames) return cachedSpellNames
+  cachedSpellNames = new Set()
+  try {
+    const root = builtinRulesReferenceRoot()
+    if (root) {
+      const text = readFileSync(join(root, 'spells.md'), 'utf-8')
+      for (const match of text.matchAll(/^####\s+(.+)$/gm)) {
+        const name = foldCopilot(match[1].replace(/\s*\(.*$/u, '').trim())
+        if (name.length > 2) cachedSpellNames.add(name)
+      }
+    }
+  } catch { /* the oracle is optional; list matches still work without it */ }
+  return cachedSpellNames
+}
+
+function includesSpellName(foldedQuestion: string, spell: string): boolean {
+  const folded = foldCopilot(spell)
+  if (folded.length < 3) return false
+  return new RegExp(`(?<![\\p{L}])${folded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'u').test(foldedQuestion)
+}
+
+/** Deterministic answer for "má/umí NPC kouzlo X?" — the LLM provably hallucinated
+ * these (it denied Vaelor's greater invisibility although his statblock lists it). */
+function npcSpellAnswer(campaign: string, question: string): { answer: string; evidenceText: string } | null {
+  const foldedQuestion = foldCopilot(question)
+  if (!/\b(ma|mam|mame|umi|ume|zna|znat|muze|muzes|muzeme|kouzl\w*|spell\w*|sesl\w*)\b/u.test(foldedQuestion)) return null
+  const capitalized = [...question.matchAll(/\b[\p{Lu}][\p{Ll}]{2,}\b/gu)]
+    .map(match => match[0])
+    .filter(candidate => !NPC_NON_NAMES.has(foldCopilot(candidate)))
+  const entityNames = listEntities(campaign)
+    .map(entity => entity.name)
+    .filter(name => name.length > 2 && includesSpellName(foldedQuestion, name))
+  const lowercaseTokens = foldedQuestion.split(/[^\p{L}\p{N}]+/u).filter(token => token.length >= 4)
+  const candidates = [...new Set([...entityNames, ...capitalized, ...lowercaseTokens])]
+  for (const candidateName of candidates) {
+    const block = npcSpellcastingBlock(campaign, candidateName)
+    if (!block) continue
+    const npcName = block.displayName ?? candidateName
+    const allSpells = block.levels.flatMap(level => level.spells.map(spell => ({ spell, level })))
+    const owned = allSpells.find(entry => includesSpellName(foldedQuestion, entry.spell))
+    const suffix = block.dc ? `; DC ${block.dc}${block.hit ? `, zásah ${block.hit}` : ''}` : ''
+    const levelCs = (label: string): string => label === 'cantrips' ? 'cantripy' : `${label.replace(/\s*level/i, '')}. úroveň`
+    if (owned) {
+      const slotsCs = owned.level.slots.replace(/^(\d+)\s+slots?$/i, (_all, count) => `${count} ${Number(count) === 1 ? 'slot' : Number(count) < 5 ? 'sloty' : 'slotů'}`)
+      return { answer: `Ano — ${npcName} má ${owned.spell} mezi připravenými kouzly (${levelCs(owned.level.label)}, ${slotsCs})${suffix}.`, evidenceText: block.evidenceText }
+    }
+    const wantedSpell = [...knownSpellNames()].find(name => name.length > 3 && includesSpellName(foldedQuestion, name)) ?? null
+    const genericListAsk = /\b(kouzl\w*|spell\w*)\b/u.test(foldedQuestion) && !wantedSpell
+    if (!wantedSpell && !genericListAsk) return null
+    if (genericListAsk) {
+      for (let drop = 0; drop <= block.levels.length; drop++) {
+        const kept = block.levels.slice(drop)
+        if (!kept.length) break
+        const body = kept.map(level => `${level.label.replace(/\s*level/i, '')}: ${level.spells.join(', ')}`).join('; ')
+        const answer = `${npcName}${suffix ? ` (${suffix.replace(/^; /, '')})` : ''} — kouzla: ${body}.`
+        if (answer.length <= 230) return { answer, evidenceText: block.evidenceText }
+      }
+      return null
+    }
+    const strongest = [...allSpells].reverse().slice(0, 6).map(entry => entry.spell)
+    return { answer: `Ne — ${npcName} nemá ${wantedSpell} mezi připravenými kouzly; má například ${strongest.join(', ')}${suffix}.`, evidenceText: block.evidenceText }
+  }
+  return null
+}
+
 function inferTextCategory(text: string): CopilotCategory {
   const reasons = classifyTranscriptTrigger(text, 'sys')
   if (reasons.includes('pravidlová nejasnost')) return 'rules'
@@ -556,7 +699,7 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
       const weakAdvice = /\b(?:zkus|zkuste|zkusit|dej|navrhni)\s+neco\b/.test(folded)
       const contradicted = relevantSources.some(source => stemOverlap(card.content, sourceText(source)) >= 2 && /\b(?:ztratil|ztratila|chybi|nema|nemam)\b/.test(foldCopilot(source.text)) && /\b(?:mam|mame|drzim|vlastnim)\b/.test(folded))
       const malformedNamingAnswer = namingNpcRequest(question, effectiveCategory) && !satisfiesNamingNpcRequest(card.content)
-      const inventedMechanics = unsupportedMechanicalClaims(card.content, relevantSources.map(sourceText)).length > 0
+      const inventedMechanics = unsupportedMechanicalClaims(card.content, [...relevantSources.map(sourceText), provenance.evidenceText ?? ''].filter(Boolean)).length > 0
       const topicalSources = relevantSources.length ? relevantSources : included
       const topicallyAnchored = !creativeRequest || overlapWithQuery(card.content) >= 1 || topicalSources.some(source => stemOverlap(card.content, sourceText(source)) >= 1)
       if (!grounded || weakAdvice || contradicted || malformedNamingAnswer || inventedMechanics || !topicallyAnchored || copiedSource) {
@@ -588,7 +731,7 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
         return longestSalientSharedRun(content) >= 5 || (stems.size >= 4 && other.size >= 4 && overlap / Math.min(stems.size, other.size) >= threshold)
       }
       const duplicateWindowMs = kind === 'auto' ? 180000 : 600000
-      if (recent.some(c => Date.now() - Date.parse(c.created_at.replace(' ', 'T') + (c.created_at.includes('Z') ? '' : 'Z')) < duplicateWindowMs && (foldCopilot(c.content) === folded || repetitive(c.content)))) {
+      if (recent.some(c => Date.now() - Date.parse(c.created_at.replace(' ', 'T') + (c.created_at.includes('Z') ? '' : 'Z')) < duplicateWindowMs && (foldCopilot(c.content) === folded || (card.evidence !== 'source' && repetitive(c.content))))) {
         return failValidation('duplicate', card.content)
       }
       const id = insertAssistantHint({ campaign, session_id: sessionId, kind: kind === 'auto' ? 'auto' : 'custom', content: card.content, prompt_hint: question })
@@ -683,6 +826,15 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
       if (!accept(deterministic, { evidenceText: damageFact.fact.evidenceSentence }) && kind === 'manual') throw new Error('Odpověď by byla opakováním nedávné karty. Upřesni dotaz.')
       return
     }
+    const spellAnswer = npcSpellAnswer(campaign, question)
+    if (spellAnswer) {
+      metric.firstTextMs = performance.now() - started
+      metric.outputChars = spellAnswer.answer.length
+      metric.outputPreview = spellAnswer.answer
+      metric.estimatedUsage = false
+      if (!accept(spellAnswer.answer, { evidenceText: spellAnswer.evidenceText, forceEvidence: 'source', preserveMultiSentence: true }) && kind === 'manual') throw new Error('Odpověď by byla opakováním nedávné karty. Upřesni dotaz.')
+      return
+    }
     if (canUseDeterministicCategory) {
       const deterministicSources = directNpcFactLookup
         ? relevantSources.filter(source => !!source.file)
@@ -714,8 +866,8 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
         return
       }
     }
-    if ((effectiveCategory === 'hook' || effectiveCategory === 'now') && relevantSources.some(source => !!source.file)) {
-      const sentence = bestSourceSentence(relevantSources.filter(source => !!source.file))
+    if ((effectiveCategory === 'hook' || effectiveCategory === 'now') && relevantSources.some(source => !!source.file && !source.ruleLike)) {
+      const sentence = bestSourceSentence(relevantSources.filter(source => !!source.file && !source.ruleLike))
       if (sentence) {
         const lower = sentence.charAt(0).toLocaleLowerCase('cs-CZ') + sentence.slice(1)
         const deterministic = `${effectiveCategory === 'hook' ? 'Naváž na otevřenou stopu' : 'Využij detail scény'}: ${lower}`

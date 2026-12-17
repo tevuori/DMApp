@@ -10,7 +10,7 @@ const workspace = join(root, 'workspace')
 await mkdir(userData)
 await mkdir(workspace)
 await mkdir(join(workspace, 'test'))
-await writeFile(join(workspace, 'test', 'session.md'), '# U Stříbrné lišky\nHostinský Mirek je bývalý hraničář. Ztratil mapu staré věže a nechce, aby hráči věděli o jeho strachu ze sklepa. Družina mu slíbila pomoci.\n\n## Sklep\nVe sklepě je prsten s liškou a zavřená truhla. Prsten je rodinná památka, nemá známé magické schopnosti.\n')
+await writeFile(join(workspace, 'test', 'session.md'), '# U Stříbrné lišky\nHostinský Mirek je bývalý hraničář. Ztratil mapu staré věže a nechce, aby hráči věděli o jeho strachu ze sklepa. Družina mu slíbila pomoci.\n\n## Sklep\nVe sklepě je prsten s liškou a zavřená truhla. Prsten je rodinná památka, nemá známé magické schopnosti.\n\n## Mage / Vaelor — zradný rádce\n\n**Spellcasting.** The mage is a 9th-level spellcaster. Its spellcasting ability is Intelligence (spell save DC 14, +6 to hit with spell attacks).\n\n- Cantrips (at will): fire bolt, light, mage hand, prestidigitation\n- 1st level (4 slots): detect magic, mage armor, magic missile, shield\n- 3rd level (3 slots): counterspell, fireball, fly\n- 4th level (3 slots): greater invisibility, ice storm\n- 5th level (1 slot): cone of cold\n')
 await writeFile(join(workspace, 'test', 'rules.md'), '# Concentration — koncentrace\nPokud sesíláš jiné kouzlo vyžadující koncentraci, tvoje koncentrace na předchozí kouzlo končí.\n\n# Opportunity attack\nPři dobrovolném opuštění dosahu nepřítele může nepřítel použít reakci na příležitostný útok. Akce Disengage tomu brání.\n')
 await writeFile(join(userData, 'settings.json'), JSON.stringify({ workspaceRoot: workspace, assistant: {
   autoStartWithSession: false, continuousEnabled: false, tickBaseUrl: '', tickModel: 'local', listeningProfile: 'table', copilotMode: 'local',
@@ -43,7 +43,11 @@ try {
     ['rules', 'kolik dmg dává fireball?'],
     ['rules', 'kolik dmg bere longsword?'],
     ['combat', 'Postava dobrovolně odchází z dosahu nepřítele. Připomeň pravidlo opportunity attack.'],
-    ['now', 'Hráči se zasekli u zavřené truhly ve sklepě. Dej jednu krátkou radu pro DMa.']
+    ['now', 'Hráči se zasekli u zavřené truhly ve sklepě. Dej jednu krátkou radu pro DMa.'],
+    ['npc', 'má vaelor fireball?'],
+    ['npc', 'má vaelor greater invisibility?'],
+    ['npc', 'má vaelor wish?'],
+    ['npc', 'jaká kouzla má vaelor?']
   ]
   const wanted = process.env.DMAPP_GPU_REPLAY?.split(',').map(v => v.trim()).filter(Boolean)
   const selected = wanted?.length ? replay.filter(([category]) => wanted.includes(category)) : replay
@@ -88,6 +92,11 @@ try {
   assert.equal(JSON.parse(longswordResult?.metadata ?? '{}').evidence, 'source')
   assert.match(results.find(result => result.category === 'hook')?.card ?? '', /slib|mapu|věže/, 'hook must use concrete scene facts')
   assert.match(results.find(result => result.category === 'now')?.card ?? '', /truhl|prsten/, 'now advice must use concrete scene facts')
+  const spellCards = results.filter(result => result.category === 'npc').map(result => result.card ?? '')
+  assert.ok(spellCards.some(card => /^Ano/.test(card) && /fireball/i.test(card) && /3\. úroveň/.test(card)), `fireball possession must be confirmed from the statblock: ${spellCards.join(' | ')}`)
+  assert.ok(spellCards.some(card => /^Ano/.test(card) && /greater invisibility/i.test(card)), `greater invisibility possession must be confirmed: ${spellCards.join(' | ')}`)
+  assert.ok(spellCards.some(card => /^Ne /.test(card) && /nemá wish/i.test(card)), `wish must be honestly denied: ${spellCards.join(' | ')}`)
+  assert.ok(spellCards.some(card => /— kouzla:/.test(card) && /cone of cold/.test(card)), `generic spell list must enumerate the statblock: ${spellCards.join(' | ')}`)
   results.push(
     { category: 'npc-naming', ...namingResult, metric: namingMetric, card: namingCard, metadata: '' },
     { category: 'npc-followup', ...followupResult, metric: snapshot.metrics.at(-1), card: followupCard, metadata: '' }
