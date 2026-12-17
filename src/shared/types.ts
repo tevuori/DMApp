@@ -776,6 +776,8 @@ export interface ContinuousState {
 }
 
 export interface AssistantHint {
+  metadata_json?: string
+  pinned?: number
   id: number
   session_id: number | null
   campaign: string
@@ -818,6 +820,12 @@ export interface TranscriptSegment {
 }
 
 export interface AssistantSettings {
+  listeningProfile?: 'online' | 'table'
+  copilotMode?: 'local' | 'cloud'
+  serverPath?: string
+  modelPath?: string
+  contextTokens?: number
+  cpuMode?: boolean
   /** python executable of the assistant venv */
   pythonPath: string
   /** dir with encoder/decoder/joiner int8 onnx + tokens.txt */

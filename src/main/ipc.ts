@@ -93,8 +93,13 @@ import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
 import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant ,
   assistantHealthCheck
 } from './assistant/sidecar'
-import { generateHint } from './assistant/brain'
-import { continuousState, initContinuousLoop, reconcileContinuousLoop } from './assistant/loop'
+import { generateHint, continuousState, initContinuousLoop, reconcileContinuousLoop, copilotSnapshot, setCopilotContext, pauseCopilot, requestCopilot, refreshCopilotCards, cancelCopilotRequest, prepareCopilotIndex, copilotEndpoint, clearCopilotTranscript, sceneContextChanged } from './assistant/service'
+import { openCopilotWindow } from './assistant/window'
+import { isAssistantWindow } from './assistant/events'
+import { startLocalRuntime, stopLocalRuntime, runtimeStatus } from './assistant/runtime'
+import { getAssistantHint, pinAssistantHint } from './db'
+import { CATEGORY_LABELS, type CopilotCategory } from '../shared/copilot'
+import { streamCompletion } from './assistant/transport'
 import { scanAssets } from './assets'
 import { listAiWriteOperations, rollbackAiWriteOperation } from './aiSafety'
 import { requestAiApproval, resolveAiApproval } from './aiApproval'
@@ -161,7 +166,7 @@ function isNpcName(name: string): boolean {
   return NPC_NAME_OK.test(name.trim()) && !NON_NPC_NAME.test(name)
 }
 
-export function registerIpc(getWindow: () => BrowserWindow | null): void {
+export function registerIpc(getWindow: () => BrowserWindow | null, ensureWindow?: () => BrowserWindow): void {
   ipcMain.handle('campaigns:list', () => listCampaigns())
 
   ipcMain.handle('settings:get', () => maskSettingsForRenderer(getSettings()))
@@ -203,6 +208,12 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         webhookUrl: next.clearDiscordWebhook ? '' : validIncomingWebhook || cur.discord.webhookUrl
       },
       assistant: {
+        listeningProfile: next.assistant?.listeningProfile === 'table' ? 'table' : 'online',
+        copilotMode: next.assistant?.copilotMode === 'cloud' ? 'cloud' : 'local',
+        serverPath: next.assistant?.serverPath ?? cur.assistant.serverPath,
+        modelPath: next.assistant?.modelPath ?? cur.assistant.modelPath,
+        contextTokens: Math.max(2048, Math.min(8192, Number(next.assistant?.contextTokens) || 4096)),
+        cpuMode: next.assistant?.cpuMode === true,
         pythonPath: next.assistant?.pythonPath ?? cur.assistant.pythonPath,
         modelDir: next.assistant?.modelDir ?? cur.assistant.modelDir,
         vadModel: next.assistant?.vadModel ?? cur.assistant.vadModel,
@@ -217,7 +228,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         memoryTickInterval: next.assistant?.memoryTickInterval ?? cur.assistant.memoryTickInterval,
         experimentActions: next.assistant?.experimentActions ?? cur.assistant.experimentActions,
         tickBaseUrl: next.assistant?.tickBaseUrl ?? cur.assistant.tickBaseUrl,
-        tickApiKey: next.assistant?.tickApiKey ?? cur.assistant.tickApiKey
+        tickApiKey: next.assistant?.tickApiKey || cur.assistant.tickApiKey
       }
     }
     saveSettings(merged)
@@ -687,7 +698,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       }
     ) => {
       if (!state.campaign || !state.fileRel) return false
+      const previous = getSessionUiState(state.campaign, state.fileRel)?.currentSceneAnchor
       saveSessionUiState(state)
+      if (previous !== getSessionUiState(state.campaign, state.fileRel)?.currentSceneAnchor) sceneContextChanged(state.campaign, state.fileRel)
       return true
     }
   )
@@ -770,6 +783,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('assistant:status', () => assistantStatus())
   ipcMain.handle('assistant:clearTranscript', (_e, campaignId: string, throughId: number) => {
     clearTranscriptSegments(campaignId, throughId)
+    clearCopilotTranscript(campaignId, throughId)
     return true
   })
   ipcMain.handle(
@@ -792,6 +806,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('assistant:hints', (_e, campaignId: string) => listAssistantHints(campaignId))
   ipcMain.handle('assistant:hintStatus', (_e, id: number, status: AssistantHintStatus) => {
     setAssistantHintStatus(id, status)
+    refreshCopilotCards()
     return true
   })
 
@@ -819,6 +834,71 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       baseUrl,
       apiKey
     })
+  })
+  const trusted = (event: Electron.IpcMainInvokeEvent): void => {
+    if (!isAssistantWindow(event.sender.id) || event.senderFrame !== event.sender.mainFrame) throw new Error('Neplatný odesílatel kopilota.')
+  }
+  ipcMain.handle('copilot:open', (event, campaign: string, fileRel: string | null) => {
+    trusted(event)
+    if (typeof campaign !== 'string' || !listCampaigns().some(c => c.id === campaign)) throw new Error('Neplatná kampaň.')
+    const active = getActiveSession()
+    if (fileRel && (typeof fileRel !== 'string' || !resolveInWorkspace(fileRel))) throw new Error('Neplatný dokument.')
+    if (!copilotSnapshot().campaign || copilotSnapshot().campaign !== campaign) setCopilotContext(campaign, active?.campaign === campaign ? active.file_rel : fileRel)
+    openCopilotWindow()
+    return true
+  })
+  ipcMain.handle('copilot:snapshot', event => { trusted(event); return copilotSnapshot() })
+  ipcMain.handle('copilot:pause', (event, paused: boolean) => { trusted(event); pauseCopilot(paused === true); return true })
+  ipcMain.handle('copilot:cancel', event => { trusted(event); cancelCopilotRequest(); return true })
+  ipcMain.handle('copilot:context', (event, fileRel: string | null, anchor: string | null) => {
+    trusted(event)
+    const campaign = copilotSnapshot().campaign
+    if (!campaign || typeof fileRel !== 'string' || !listCampaigns().find(c => c.id === campaign)?.files.some(f => f.rel === fileRel && f.kind === 'markdown')) throw new Error('Vyber dokument aktuální kampaně.')
+    if (anchor !== null && (typeof anchor !== 'string' || anchor.length > 120)) throw new Error('Neplatná scéna.')
+    setCopilotContext(campaign, fileRel, anchor)
+    return true
+  })
+  ipcMain.handle('copilot:request', (event, question: string, category?: CopilotCategory) => {
+    trusted(event)
+    const snapshot = copilotSnapshot()
+    if (!snapshot.campaign || typeof question !== 'string' || question.length > 3000 || (category && !Object.hasOwn(CATEGORY_LABELS, category))) throw new Error('Neplatný dotaz.')
+    return requestCopilot(snapshot.campaign, snapshot.fileRel, question, category)
+  })
+  ipcMain.handle('copilot:card', (event, id: number, action: string) => {
+    trusted(event)
+    const hint = Number.isSafeInteger(id) ? getAssistantHint(id) : null
+    if (!hint || hint.campaign !== copilotSnapshot().campaign) throw new Error('Neplatná karta.')
+    if (action === 'pin' || action === 'unpin') pinAssistantHint(id, action === 'pin')
+    else if (action === 'dismiss') setAssistantHintStatus(id, 'dismissed')
+    else throw new Error('Neplatná akce.')
+    refreshCopilotCards()
+    return true
+  })
+  ipcMain.handle('copilot:source', async (event, file: string) => {
+    trusted(event)
+    if (typeof file !== 'string' || !resolveInWorkspace(file)) throw new Error('Neplatný zdroj.')
+    const main = getWindow() ?? ensureWindow?.()
+    if (!main) throw new Error('Hlavní okno není dostupné.')
+    if (main.webContents.isLoadingMainFrame()) await new Promise<void>(resolve => main.webContents.once('did-finish-load', () => resolve()))
+    main.show(); main.focus(); main.webContents.send('app:open-file', file)
+    return true
+  })
+  ipcMain.handle('copilot:fullscreen', (event, enabled: boolean) => {
+    trusted(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    window?.setFullScreen(enabled === true)
+    return true
+  })
+  ipcMain.handle('copilot:refreshIndex', async event => { trusted(event); await prepareCopilotIndex(); return true })
+  ipcMain.handle('copilot:runtimeStatus', event => { trusted(event); return runtimeStatus() })
+  ipcMain.handle('copilot:runtimeStart', event => { trusted(event); return startLocalRuntime() })
+  ipcMain.handle('copilot:runtimeStop', event => { trusted(event); cancelCopilotRequest(); stopLocalRuntime(); return true })
+  ipcMain.handle('copilot:test', async event => {
+    trusted(event)
+    const endpoint = copilotEndpoint()
+    const started = performance.now()
+    const result = await streamCompletion([{ role: 'user', content: 'Odpověz česky třemi slovy: jsi připraven pomáhat Dungeon Masterovi?' }], { ...endpoint, maxTokens: 40, onToken: () => {} })
+    return { ...result, totalMs: performance.now() - started }
   })
   ipcMain.handle('assistant:continuous', () => continuousState())
   ipcMain.handle('assistant:memory', (_e, sessionId?: number) => {

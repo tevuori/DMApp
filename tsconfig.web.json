@@ -11,5 +11,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client"]
   },
-  "include": ["src/renderer/src", "src/renderer/env.d.ts", "src/shared"]
+  "include": ["src/renderer/src", "src/renderer/env.d.ts", "src/shared", "src/main/assistant/scheduler.ts", "src/main/assistant/transport.ts"]
 }

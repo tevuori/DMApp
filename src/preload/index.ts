@@ -1,4 +1,34 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { CopilotApi, CopilotSnapshot } from '../shared/copilot'
+
+const openFileListeners = new Set<(rel: string) => void>()
+let pendingOpenFile: string | null = null
+ipcRenderer.on('app:open-file', (_event, rel: string) => {
+  if (openFileListeners.size) for (const listener of openFileListeners) listener(rel)
+  else pendingOpenFile = rel
+})
+
+const copilotApi: CopilotApi = {
+  copilotOpen: (campaign, fileRel) => ipcRenderer.invoke('copilot:open', campaign, fileRel),
+  copilotSnapshot: () => ipcRenderer.invoke('copilot:snapshot'),
+  onCopilotState: callback => {
+    const listener = (_event: unknown, state: CopilotSnapshot): void => callback(state)
+    ipcRenderer.on('copilot:state', listener)
+    return () => ipcRenderer.removeListener('copilot:state', listener)
+  },
+  copilotPause: paused => ipcRenderer.invoke('copilot:pause', paused),
+  copilotCancel: () => ipcRenderer.invoke('copilot:cancel'),
+  copilotContext: (file, anchor) => ipcRenderer.invoke('copilot:context', file, anchor),
+  copilotRequest: (question, category) => ipcRenderer.invoke('copilot:request', question, category),
+  copilotCard: (id, action) => ipcRenderer.invoke('copilot:card', id, action),
+  copilotSource: file => ipcRenderer.invoke('copilot:source', file),
+  copilotFullscreen: enabled => ipcRenderer.invoke('copilot:fullscreen', enabled),
+  copilotRefreshIndex: () => ipcRenderer.invoke('copilot:refreshIndex'),
+  copilotRuntimeStatus: () => ipcRenderer.invoke('copilot:runtimeStatus'),
+  copilotRuntimeStart: () => ipcRenderer.invoke('copilot:runtimeStart'),
+  copilotRuntimeStop: () => ipcRenderer.invoke('copilot:runtimeStop'),
+  copilotTest: () => ipcRenderer.invoke('copilot:test')
+}
 import type {
   CanonEvent,
   CanonFact,
@@ -49,6 +79,7 @@ import type {
 } from '../shared/dr'
 
 const api = {
+  ...copilotApi,
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s: SettingsSavePayload) =>
@@ -71,9 +102,9 @@ const api = {
     return () => ipcRenderer.removeListener('file:changed', handler)
   },
   onOpenFile: (cb: (rel: string) => void) => {
-    const handler = (_e: unknown, rel: string): void => cb(rel)
-    ipcRenderer.on('app:open-file', handler)
-    return () => ipcRenderer.removeListener('app:open-file', handler)
+    openFileListeners.add(cb)
+    if (pendingOpenFile) { const rel = pendingOpenFile; pendingOpenFile = null; cb(rel) }
+    return () => { openFileListeners.delete(cb) }
   },
   llmChat: (
     messages: ChatMessage[],

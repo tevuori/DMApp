@@ -18,7 +18,9 @@
     "test:unit": "vitest run --root src/renderer",
     "test:e2e": "playwright test --config tests/playwright.config.ts",
     "test:stt": "${DMAPP_PYTHON:-$HOME/.config/dmapp/assistant-venv/bin/python} tests/stt_sidecar_test.py",
-    "test:session": "rm -rf .tmp-tests && tsc tests/sessionRecap.test.ts tests/dbSession.test.ts tests/dbMigration.test.ts tests/canonDb.test.ts tests/dbParty.test.ts tests/dbCombatTruth.test.ts tests/dbEncounter.test.ts tests/loreIndex.test.ts tests/rulesChunking.test.ts tests/rulesIndex.test.ts tests/rulesPdfConversion.test.ts tests/assistantPrompts.test.ts tests/dbAssistant.test.ts tests/assistantTick.test.ts tests/llmModel.test.ts tests/assistantCorrect.test.ts tests/assistantEvents.test.ts tests/drPng.test.ts tests/drSocketClient.test.ts tests/drLive.integration.test.ts src/renderer/src/lib/sessionRecap.ts src/shared/types.ts src/shared/canonWorkflow.ts src/shared/assistantEvents.ts --outDir .tmp-tests --module NodeNext --moduleResolution NodeNext --target ES2022 --skipLibCheck --esModuleInterop && mkdir -p .tmp-tests/node_modules && cp -r tests/electron-mock .tmp-tests/node_modules/electron && cp -r tests/better-sqlite3-mock .tmp-tests/node_modules/better-sqlite3 && node --test .tmp-tests/tests/*.js"
+    "test:session": "node tests/run-session.mjs",
+    "test:copilot": "npm run build && node tests/copilot-electron.mjs",
+    "test:copilot:gpu": "npm run build && node tests/copilot-gpu.mjs"
   },
   "build": {
     "appId": "com.dmapp",

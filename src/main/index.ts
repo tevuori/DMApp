@@ -8,6 +8,9 @@ import { registerIpc } from './ipc'
 import { getSettings } from './settings'
 import { getDb } from './db'
 import { disposeAssistant } from './assistant/sidecar'
+import { registerAssistantWindow } from './assistant/events'
+import { disposeCopilot } from './assistant/service'
+import { stopLocalRuntime } from './assistant/runtime'
 
 if (process.platform === 'win32' && app.isPackaged) {
   const root = join(app.getPath('exe'), '..')
@@ -25,9 +28,11 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
+if (!app.isPackaged && process.env.DMAPP_TEST_USER_DATA) app.setPath('userData', process.env.DMAPP_TEST_USER_DATA)
+
 let mainWindow: BrowserWindow | null = null
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   mainWindow = new BrowserWindow({
     width: 1600,
     height: 950,
@@ -43,6 +48,7 @@ function createWindow(): void {
     }
   })
 
+  registerAssistantWindow(mainWindow)
   mainWindow.on('ready-to-show', () => mainWindow?.show())
   mainWindow.on('closed', () => (mainWindow = null))
 
@@ -121,6 +127,7 @@ function createWindow(): void {
       }, Number(process.env['DMAPP_SMOKE_MS'] ?? 3500))
     })
   }
+  return mainWindow
 }
 
 app.whenReady().then(() => {
@@ -142,11 +149,11 @@ app.whenReady().then(() => {
   })
 
   getDb() // init schema early
-  registerIpc(() => mainWindow)
+  registerIpc(() => mainWindow, () => mainWindow ?? createWindow())
   createWindow()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
   })
 })
 
@@ -156,5 +163,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   // no restarts — the python sidecar must not outlive the app
+  disposeCopilot()
+  stopLocalRuntime()
   disposeAssistant()
 })

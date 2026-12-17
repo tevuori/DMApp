@@ -607,6 +607,10 @@ function dedupeExactRows(rows: RulesFtsRow[]): RulesFtsRow[] {
   return out
 }
 
+export function searchCachedRules(campaign: string, query: string, limit = 3): RulesHit[] {
+  return searchIndexedRows(campaign, query, Math.max(1, Math.min(limit, 8))).map(r => rowToHit(r, campaign))
+}
+
 function searchIndexedRows(campaign: string, query: string, limit: number): RulesFtsRow[] {
   const tokens = tokenizeSearchQuery(query)
   if (!tokens.length) return dedupeExactRows(fallbackRows(campaign, query)).slice(0, limit)

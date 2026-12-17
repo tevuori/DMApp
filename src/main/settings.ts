@@ -32,6 +32,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
     webhookUrl: ''
   },
   assistant: {
+    listeningProfile: 'online',
+    copilotMode: 'local',
+    serverPath: `${process.env.HOME ?? ''}/.local/share/dmapp/llama/llama-server`,
+    modelPath: `${process.env.HOME ?? ''}/.local/share/dmapp/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf`,
+    contextTokens: 4096,
+    cpuMode: false,
     pythonPath: windowsPortable ? join(assistantRoot, 'python', 'python.exe') : `${process.env.HOME ?? ''}/.config/dmapp/assistant-venv/bin/python`,
     modelDir: windowsPortable ? join(assistantRoot, 'models', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8') : `${process.env.HOME ?? ''}/.config/dmapp/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`,
     vadModel: windowsPortable ? join(assistantRoot, 'models', 'silero_vad.onnx') : `${process.env.HOME ?? ''}/.config/dmapp/models/silero_vad.onnx`,
@@ -62,6 +68,7 @@ export type MaskedSettingsSnapshot = Omit<AppSettings, 'llm' | 'discord'> & {
 export function maskSettingsForRenderer(settings: AppSettings): MaskedSettingsSnapshot {
   return {
     ...settings,
+    assistant: { ...settings.assistant, tickApiKey: '' },
     llm: { ...settings.llm, apiKey: '', apiKeySet: settings.llm.apiKey.length > 0 },
     discord: {
       ...settings.discord,

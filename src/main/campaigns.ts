@@ -1,5 +1,5 @@
-import { readdirSync, statSync, existsSync, readFileSync } from 'fs'
-import { join, relative, extname, basename, posix } from 'path'
+import { readdirSync, statSync, existsSync, readFileSync, realpathSync } from 'fs'
+import { join, relative, extname, basename, posix, isAbsolute } from 'path'
 import type { AudioFile, Campaign, CampaignFile, GalleryImage, GalleryScan, LoreHit } from '../shared/types'
 import { getSettings } from './settings'
 
@@ -69,6 +69,8 @@ export function scanDir(
     const kind = kindOf(ext)
     if (kind === 'other') continue
     try {
+      const actualRel = relative(realpathSync(root), realpathSync(abs))
+      if (actualRel === '..' || actualRel.startsWith('../') || actualRel.startsWith('..\\') || isAbsolute(actualRel)) continue
       out.push({ rel, name: basename(e.name), abs, kind, size: statSync(abs).size })
     } catch {
       /* skip */
@@ -260,9 +262,12 @@ export function scanAudio(campaign: string): AudioFile[] {
 }
 
 export function resolveInWorkspace(relPath: string): string | null {
-  const root = getSettings().workspaceRoot
-  const abs = join(root, relPath)
-  const rel = relative(root, abs)
-  if (rel.startsWith('..') || rel.includes('..' + '/') || !existsSync(abs)) return null
-  return abs
+  if (typeof relPath !== 'string' || !relPath || isAbsolute(relPath)) return null
+  try {
+    const root = realpathSync(getSettings().workspaceRoot)
+    const abs = realpathSync(join(root, relPath))
+    const rel = relative(root, abs)
+    if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel)) return null
+    return abs
+  } catch { return null }
 }

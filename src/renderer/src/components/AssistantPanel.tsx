@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { CopilotCard } from './CopilotCard'
+import { cardMeta } from '../../../shared/copilot'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { AssistantHint, AssistantHintKind, AssistantStatus, ContinuousState, PlayerCharacter, TranscriptCorrection, TranscriptSegment } from '../../../shared/types'
@@ -123,7 +125,11 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       })
     })
     const offStatus = window.api.onAssistantStatus(setStatus)
+    const offState = window.api.onCopilotState?.((snapshot) => {
+      if (snapshot.campaign === campaignId) { setHints(snapshot.cards); setHintBusy(snapshot.busy) }
+    })
     const offHint = window.api.onAssistantHint((hint) => {
+      if (hint.campaign !== campaignId) return
       setHints((prev) => (prev.some((h) => h.id === hint.id) ? prev : [...prev, hint]))
     })
     // single source of truth for the busy indicator — covers hotkey-triggered
@@ -135,6 +141,7 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       offSeg()
       offStatus()
       offHint()
+      offState?.()
       offBusy()
       offCont()
     }
@@ -529,6 +536,7 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
   return (
     <div className="assistant-panel">
       <div className="assistant-controls">
+        <button type="button" disabled={!campaignId} onClick={() => { if (campaignId) void window.api.copilotOpen(campaignId, fileRel).catch(e => setNotice(String(e))) }}>Otevřít kopilota</button>
         <span className={`assistant-state assistant-state-${status?.state ?? 'off'}`}>
           ● {STATE_LABEL[status?.state ?? 'off']}
         </span>
@@ -716,6 +724,7 @@ export function AssistantPanel({ campaignId, fileRel }: Props): React.JSX.Elemen
       {visibleHints.length > 0 && (
         <div className="assistant-hints">
           {visibleHints.map((h) => {
+            if (cardMeta(h)?.requestId) return <CopilotCard key={h.id} hint={h} />
             const suggestions = hintActionSuggestions(h)
             return (
             <div key={h.id} className={`assistant-hint assistant-hint-${h.status}`}>

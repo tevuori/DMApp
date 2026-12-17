@@ -21,7 +21,7 @@ Object.assign(window, { api: {
   assistantClearTranscript: async (_campaign: string, throughId: number) => { rows = rows.filter((r) => r.id > throughId); return true },
   assistantHint: async () => {
     listeners.busy(true)
-    listeners.hint({ id: Date.now(), kind: 'advice', content: 'Další nápověda', created_at: new Date().toISOString(), status: 'new' })
+    listeners.hint({ id: Date.now(), campaign: 'test', session_id: 1, kind: 'advice', content: 'Další nápověda', created_at: new Date().toISOString(), status: 'new', actions: '[]', suggestions_json: '[]' })
     listeners.busy(false)
     return { ok: true }
   }

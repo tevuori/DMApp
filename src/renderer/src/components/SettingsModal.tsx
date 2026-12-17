@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CopilotRuntime } from './CopilotRuntime'
 import { isDiscordWebhookUrl, redactDiscordWebhookUrls } from '../../../shared/discordWebhook'
 
 interface Props {
@@ -27,6 +28,13 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   const [experimentActions, setExperimentActions] = useState(false)
   const [tickBaseUrl, setTickBaseUrl] = useState('')
   const [tickApiKey, setTickApiKey] = useState('')
+  const [listeningProfile, setListeningProfile] = useState<'online' | 'table'>('online')
+  const [copilotMode, setCopilotMode] = useState<'local' | 'cloud'>('local')
+  const [serverPath, setServerPath] = useState('')
+  const [modelPath, setModelPath] = useState('')
+  const [contextTokens, setContextTokens] = useState(4096)
+  const [cpuMode, setCpuMode] = useState(false)
+  const [continuousEnabled, setContinuousEnabled] = useState(false)
   const [discordWebhook, setDiscordWebhook] = useState('')
   const [discordWebhookSet, setDiscordWebhookSet] = useState(false)
   const [health, setHealth] = useState<{ label: string; ok: boolean; detail: string }[] | null>(null)
@@ -52,7 +60,14 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       setTickModel(s.assistant?.tickModel ?? '')
       setExperimentActions(s.assistant?.experimentActions ?? false)
       setTickBaseUrl(s.assistant?.tickBaseUrl ?? '')
-      setTickApiKey(s.assistant?.tickApiKey ?? '')
+      setTickApiKey('')
+      setListeningProfile(s.assistant?.listeningProfile ?? 'online')
+      setCopilotMode(s.assistant?.copilotMode ?? 'local')
+      setServerPath(s.assistant?.serverPath ?? '')
+      setModelPath(s.assistant?.modelPath ?? '')
+      setContextTokens(s.assistant?.contextTokens ?? 4096)
+      setCpuMode(s.assistant?.cpuMode ?? false)
+      setContinuousEnabled(s.assistant?.continuousEnabled ?? false)
       // settings:get deliberately returns an empty webhookUrl; only presence metadata crosses IPC
       setDiscordWebhook('')
       setDiscordWebhookSet(!!s.discord?.webhookConfigured)
@@ -73,7 +88,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
       generation: cur.generation,
       dungeonRevealer: cur.dungeonRevealer,
       discord: { webhookUrl: webhookInput },
-      assistant: { ...cur.assistant, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel, experimentActions, tickBaseUrl, tickApiKey },
+      assistant: { ...cur.assistant, listeningProfile, copilotMode, serverPath, modelPath, contextTokens, cpuMode, continuousEnabled, micDevice, sysDevice, pythonPath, modelDir, vadModel, autoStartWithSession: autoStart, tickIntervalSec, tickBudgetTokens, tickModel, experimentActions, tickBaseUrl, tickApiKey },
       apiKey: apiKey || undefined
     } as Parameters<typeof window.api.saveSettings>[0])
     window.dispatchEvent(new CustomEvent('dmapp:settings-saved'))
@@ -83,14 +98,10 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
   }
 
   const testTickEndpoint = async (): Promise<void> => {
-    if (!tickBaseUrl.trim()) {
-      setStatus('Tick endpoint je prázdný — použije se hlavní LLM profil.')
-      return
-    }
-    setStatus('Testuji tick endpoint…')
+    setStatus('Testuji uložený profil kopilota (změny nejprve ulož)…')
     try {
-      const res = await window.api.llmTestEndpoint(tickBaseUrl.trim(), tickApiKey, tickModel.trim())
-      setStatus(res.ok ? `Tick endpoint OK: ${res.content.slice(0, 50)}` : `Tick endpoint chyba: ${res.error}`)
+      const res = await window.api.copilotTest()
+      setStatus(`Kopilot OK: ${res.content.slice(0, 80)} · první text ${Math.round(res.firstTokenMs ?? 0)} ms`)
     } catch (err) {
       setStatus(`Test selhal: ${err}`)
     }
@@ -215,7 +226,18 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
           </div>
         </fieldset>
         <fieldset>
-          <legend>AI ucho (transcript)</legend>
+          <legend>AI ucho — lokální kopilot</legend>
+          <label className="field"><span>Profil hry</span><select value={listeningProfile} onChange={e => setListeningProfile(e.target.value as 'online' | 'table')}><option value="online">Discord + mikrofon DM</option><option value="table">Živý stůl — společný mikrofon</option></select></label>
+          <label className="check-field"><input type="checkbox" checked={continuousEnabled} onChange={e => setContinuousEnabled(e.target.checked)} />Průběžné situační rady při běžící session</label>
+          <label className="field"><span>Zpracování nápověd</span><select value={copilotMode} onChange={e => {
+            if (e.target.value !== 'cloud' || confirm('Cloud odešle vybraný přepis a podklady kampaně externímu poskytovateli a může být placený. Povolit?')) setCopilotMode(e.target.value as 'local' | 'cloud')
+          }}><option value="local">Lokálně — žádný automatický cloud</option><option value="cloud">Cloud — výslovně povolené externí API</option></select></label>
+          <label className="field"><span>Cesta k llama-server (CUDA)</span><input value={serverPath} onChange={e => setServerPath(e.target.value)} /></label>
+          <label className="field"><span>Cesta k GGUF modelu</span><input value={modelPath} onChange={e => setModelPath(e.target.value)} /></label>
+          <label className="field"><span>Kontext včetně odpovědi (doporučeno 4096)</span><input type="number" min={2048} max={8192} step={1024} value={contextTokens} onChange={e => setContextTokens(Number(e.target.value) || 4096)} /></label>
+          <label className="check-field"><input type="checkbox" checked={cpuMode} onChange={e => setCpuMode(e.target.checked)} />Výslovně povolit pomalý CPU režim místo GPU</label>
+          <p className="muted small">Instalace runtime/modelu: assistant/setup-llm.sh --install. Model zůstává mimo git. Po změně cest nastavení nejprve ulož, potom spusť model. Přepis funguje nezávisle na LLM.</p>
+          <CopilotRuntime />
           <label className="field">
             <span>Mikrofon — zařízení</span>
             <input
@@ -249,17 +271,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
             spustit poslouchání automaticky při startu session timeru
           </label>
           <label className="field">
-            <span>Interval scanu kontinuálního režimu (s)</span>
-            <input
-              type="number"
-              min={30}
-              max={600}
-              value={tickIntervalSec}
-              onChange={(e) => setTickIntervalSec(Math.max(30, Number(e.target.value) || 75))}
-            />
-          </label>
-          <label className="field">
-            <span>Token budget na session (ticky + paměť)</span>
+            <span>Cloudový token budget na session (ticky + paměť)</span>
             <input
               type="number"
               min={10000}
@@ -269,12 +281,12 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
             />
           </label>
           <label className="field">
-            <span>Model pro kontinuální scany (prázdné = hlavní model; sem patří levný/lokální)</span>
+            <span>Model kopilota (lokálně prázdné = alias local; cloud prázdné = hlavní model)</span>
             <input value={tickModel} onChange={(e) => setTickModel(e.target.value)} placeholder="např. gpt-5-nano nebo lokální gemma" />
           </label>
           <label className="field">
-            <span>Tick endpoint URL (prázdné = hlavní profil; pro lokální server např. http://127.0.0.1:8080/v1)</span>
-            <input value={tickBaseUrl} onChange={(e) => setTickBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8080/v1" />
+            <span>Endpoint kopilota (lokálně prázdné = http://127.0.0.1:18181/v1; cloud prázdné = hlavní profil)</span>
+            <input value={tickBaseUrl} onChange={(e) => setTickBaseUrl(e.target.value)} placeholder="http://127.0.0.1:18181/v1" />
           </label>
           <label className="field">
             <span>Tick endpoint API klíč (u lokálního serveru nech prázdné)</span>
@@ -283,10 +295,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.JSX.Element {
           <button type="button" className="ghost" onClick={testTickEndpoint}>
             Otestovat tick endpoint
           </button>
-          <label className="check-field" title="Experiment: scan hlásí deklarované herní akce (útok, pohyb, kouzlo) s pravidlovými poznámkami a výjimečně navrhne potvrditelné tlačítko (HP, hook, DR token, Discord). Nic se neprovede automaticky; může občas šumět.">
-            <input type="checkbox" checked={experimentActions} onChange={(e) => setExperimentActions(e.target.checked)} />
-            experiment: herní akce + potvrditelné návrhy
-          </label>
+          <p className="muted small">Kopilot nabízí pouze textové rady. Nečte combat tracker a nenavrhuje změny HP ani automatické akce.</p>
           <div className="health-check">
             <button type="button" className="ghost" onClick={runHealth}>
               Ověřit instalaci sidecaru

@@ -468,6 +468,12 @@ export function getDb(): Database.Database {
   if (!assistantHintColumns.some((c) => c.name === 'suggestions_json')) {
     db.exec("ALTER TABLE assistant_hint ADD COLUMN suggestions_json TEXT NOT NULL DEFAULT '[]'")
   }
+  if (!assistantHintColumns.some(c => c.name === 'metadata_json')) {
+    db.exec("ALTER TABLE assistant_hint ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
+  }
+  if (!assistantHintColumns.some(c => c.name === 'pinned')) {
+    db.exec('ALTER TABLE assistant_hint ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
+  }
   // rules_doc.format_version invalidates indexed chunks when extraction or
   // chunking semantics change, independently of file mtime/size.
   const rulesDocColumns = db.prepare('PRAGMA table_info(rules_doc)').all() as { name: string }[]
@@ -1018,6 +1024,14 @@ export function listAssistantHints(
 
 export function setAssistantHintStatus(id: number, status: AssistantHintStatus): void {
   getDb().prepare('UPDATE assistant_hint SET status = ? WHERE id = ?').run(status, id)
+}
+
+export function setCopilotMetadata(id: number, metadata: unknown): void {
+  getDb().prepare('UPDATE assistant_hint SET metadata_json = ? WHERE id = ?').run(JSON.stringify(metadata), id)
+}
+
+export function pinAssistantHint(id: number, pinned: boolean): void {
+  getDb().prepare('UPDATE assistant_hint SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, id)
 }
 
 export function getAssistantHint(id: number): AssistantHint | null {

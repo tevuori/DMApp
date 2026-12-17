@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import type { CopilotApi } from '../shared/copilot'
 
 import type {
   AppSettings,
@@ -80,7 +81,7 @@ type RendererSettings = AppSettings & {
   discord: AppSettings['discord'] & { webhookConfigured?: boolean }
 }
 
-export interface DmApi {
+export interface DmApi extends CopilotApi {
   listCampaigns(): Promise<Campaign[]>
   getSettings(): Promise<RendererSettings>
   saveSettings(s: SettingsSavePayload): Promise<boolean>

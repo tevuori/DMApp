@@ -3,6 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { getSettings } from '../settings'
+import { broadcastAssistant, publishTranscript } from './events'
 import {
   foldText,
   getActiveSession,
@@ -44,8 +45,8 @@ interface SidecarEvents {
 }
 
 const listener: SidecarEvents = {
-  onSegment: (seg) => getWindow()?.webContents.send('assistant:segment', seg),
-  onStatus: (st) => getWindow()?.webContents.send('assistant:status', st)
+  onSegment: (seg) => publishTranscript({ ...seg, campaign: getActiveSession()?.campaign ?? campaign ?? '', session_id: getActiveSession()?.id ?? null, ts: seg.wall }),
+  onStatus: (st) => broadcastAssistant('assistant:status', st)
 }
 
 let proc: ChildProcess | null = null
@@ -128,7 +129,7 @@ function spawnSidecar(): { ok: boolean; error?: string } {
     '--vad-model', cfg.vadModel,
     '--mic-device', cfg.micDevice,
     '--sys-device', cfg.sysDevice,
-    '--threads', '2'
+    '--threads', '4'
   ]
   let child: ChildProcess
   try {

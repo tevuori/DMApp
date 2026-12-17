@@ -120,10 +120,10 @@ export function buildFtsQuery(query: string): string | null {
  * (incremental — no-op when files are unchanged). Returns ranked hits with
  * file:line + heading context, max `limit`.
  */
-export function searchLoreFts(campaign: string, query: string, limit = 100): LoreHit[] {
-  refreshLoreIndex(campaign)
+export function searchLoreFts(campaign: string, query: string, limit = 100, indexedOnly = false): LoreHit[] {
+  if (!indexedOnly) refreshLoreIndex(campaign)
   const match = buildFtsQuery(query)
-  if (!match) return grepLore(campaign, query)
+  if (!match) return indexedOnly ? [] : grepLore(campaign, query)
   let rows: FtsRow[]
   try {
     rows = getDb()
@@ -134,7 +134,7 @@ export function searchLoreFts(campaign: string, query: string, limit = 100): Lor
       )
       .all(match, campaign, limit) as FtsRow[]
   } catch {
-    return grepLore(campaign, query)
+    return indexedOnly ? [] : grepLore(campaign, query)
   }
   const hits = rows.map((r) => ({
     file: r.file,
@@ -144,7 +144,7 @@ export function searchLoreFts(campaign: string, query: string, limit = 100): Lor
   }))
   // FTS is token/prefix-based — fall back to substring grep when it finds
   // nothing, so mid-word substrings keep working like the old grep search
-  return hits.length > 0 ? hits : grepLore(campaign, query)
+  return hits.length > 0 || indexedOnly ? hits : grepLore(campaign, query)
 }
 
 /**
