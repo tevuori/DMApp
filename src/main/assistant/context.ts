@@ -89,7 +89,7 @@ export function retrievalQueries(query: string): string[] {
   const folded = retrievalFocus(query)
   const aliases: [RegExp, string][] = [
     [/koncentrac/, 'concentration koncentrace'], [/prilezitost|odchazim|odchazi.*dosahu/, 'opportunity attack příležitostný útok'],
-    [/bonusov.*akc/, 'bonus action bonusová akce'], [/vyhod|nevyhod/, 'advantage disadvantage výhoda nevýhoda'],
+    [/bonusov.*akc/, 'bonus action bonusová akce'], [/vyhod|nevyhod/, 'advantage disadvantage výhoda nevýhoda'], [/jednom\s+kole|stejnem\s+kole|bonusov\w*\s+akc/, 'Bonus Action casting time one spell turn'],
     [/uchop|chytit|grapple/, 'grapple'], [/kryt|cover/, 'cover'], [/zachran/, 'saving throw'],
     [/fire\s*ball|ohniv\w*\s+koul/, 'Fireball spell damage'], [/long\s*sword|dlouh\w*\s+mec/, 'Longsword weapon damage'],
     [/hostinsk|hostinec|hospod|tavern/, 'hostinský hostinec hospoda'], [/encounter|stretnuti|rvacka|souboj/, 'encounter nepřátelé boj']
