@@ -42,7 +42,11 @@ const QUESTIONS = [
   { q: 'navrhni hook navazující na kultistu, kterého družina zajala', note: 'hook' },
   // rules
   { q: 'může kouzelník seslat fireball a misty step v jednom kole?', note: 'rules bonus action' },
-  { q: 'jak funguje opportunity attack?', note: 'rules opportunity' }
+  { q: 'jak funguje opportunity attack?', note: 'rules opportunity' },
+  // user-reported failures
+  { q: 'co chce vaelor?', note: 'motive surface form' },
+  { q: 'jaký level je spell fireball?', note: 'spell level' },
+  { q: 'řekni mi náhodné jméno pro nepřítele trpaslíka a uveď stat block', note: 'creature naming statblock' }
 ]
 
 let app

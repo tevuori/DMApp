@@ -144,8 +144,19 @@ export function sanitizePlainCard(raw: string, preserveMultiSentence = false): s
   const folded = foldCopilot(text).replace(/[.!?\s]+$/u, '')
   if (!text || ['mlc', 'mlcim', 'zadna rada', 'zadna relevantni rada', 'nic'].includes(folded)) return ''
   if (text.startsWith('{') || text.startsWith('[') || text.includes('```')) return ''
-  const end = text.match(/[.!?]["'“”»)\]]?(?=\s|$)/u)
-  if (!preserveMultiSentence && end?.index !== undefined) text = text.slice(0, end.index + end[0].length)
+  // czech ordinals ("3. úroveň") end with a period but are not sentence boundaries;
+  // treat digit+period as terminal only when a capital letter or the string end follows
+  const endRe = /[.!?]["'“”»)\]]?(?=\s|$)/gu
+  let end: RegExpExecArray | null
+  let endIndex = -1
+  while ((end = endRe.exec(text))) {
+    const digitBefore = /\d/.test(text[end.index - 1] ?? '')
+    const lowercaseFollows = /^\s+\p{Ll}/u.test(text.slice(end.index + end[0].length))
+    if (end[0].startsWith('.') && digitBefore && lowercaseFollows) continue
+    endIndex = end.index + end[0].length
+    break
+  }
+  if (!preserveMultiSentence && endIndex >= 0) text = text.slice(0, endIndex)
   text = text.replace(/\s+/g, ' ').trim()
   if (text.length < 4 || text.length > 260 || !hasTerminalPunctuation(text)) return ''
   return text.slice(0, 240)

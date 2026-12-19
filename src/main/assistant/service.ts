@@ -393,6 +393,11 @@ function factualLoreAnswer(campaign: string, question: string): { answer: string
   const db = getDb()
   const rows = db.prepare('SELECT text, file, line_no, heading FROM lore_fts WHERE campaign = ?').all(campaign) as { text: string; file: string; line_no: number; heading: string }[]
   const queryWords = [...new Set(contentWordsOf(question))]
+  // czech asks about motives with many surface forms; the answer line typically carries
+  // the definitional label "Cíl:" instead — expand instead of missing it
+  if (/\b(chce|chtit|usiluje|motivac\w*|zamer\w*|tuz\w*|planuje)\b/u.test(foldCopilot(question))) {
+    for (const synonym of ['cil', 'motivac', 'zamer']) if (!queryWords.includes(synonym)) queryWords.push(synonym)
+  }
   if (!queryWords.length) return null
   const scored: { row: { text: string; file: string; line_no: number; heading: string }; text: string; overlap: number; headOverlap: number; score: number }[] = []
   for (const row of rows) {
@@ -512,6 +517,7 @@ function inferTextCategory(text: string): CopilotCategory {
   if (reasons.includes('loot/poklad')) return 'item'
   const folded = foldCopilot(text)
   if (/\b(pravidl\w*|mechanik\w*|sesl\w*|slot\w*|bonusov\w*|zachran\w*|koncentrac\w*|iniciativ\w*|opportunity|prilezitost\w*)\b/u.test(folded)) return 'rules'
+  if (/\bjmen\w*\b/u.test(folded) && !/\b(spell|kouzl\w*|sesl\w*)\b/u.test(folded)) return 'npc'
   if (/\b(encounter|stretnuti|rvacka|utok|souboj|nepritel|nepratele|kryt|dosah)\p{L}*/u.test(folded)) return 'combat'
   if (/\b(hostinsk|npc|obchodnik|straz|postava|reagovat|replika|zamuml\w*|muml\w*|zasept\w*|sept\w*|zvol\w*|rekne|zareaguje|vyslov\w*)\p{L}*/u.test(folded)) return 'npc'
   if (/\b(slib|ukol|hook|tajemstvi|stopa)\p{L}*/u.test(folded)) return 'hook'
@@ -659,7 +665,7 @@ function focusedStems(text: string): Set<string> {
 }
 
 function creativeCopilotRequest(question: string): boolean {
-  return /\b(navrh|napad|replik|improviz|inspirac|vytvor|vymysl|jmenovat|osobnost|vypada|reag|zahraj|encounter|rvacka|plan|naplan|rad|porad|pomoc|muml\w*|sept\w*|zvol\w*)\p{L}*/u.test(foldCopilot(question))
+  return /\b(navrh|napad|replik|improviz|inspirac|vytvor|vymysl|jmen\w*|nahodn\w*|osobnost|vypada|reag|zahraj|encounter|rvacka|plan|naplan|rad|porad|pomoc|muml\w*|sept\w*|zvol\w*)\p{L}*/u.test(foldCopilot(question))
 }
 
 function factualNpcLookup(question: string): boolean {
@@ -738,6 +744,128 @@ function npcEvidenceFromIndex(campaign: string, npcName: string, question: strin
     if (!best || score > best.score) best = { text, score }
   }
   return best?.text ?? null
+}
+
+/** Weapons live in pipe tables ("| Longsword | 1d8 Slashing | Versatile (1d10) | …"),
+ * not prose — prose extraction never matches them. Scan the rules index directly. */
+function weaponDamageAnswer(question: string): { answer: string; evidenceText: string } | null {
+  const folded = foldCopilot(question)
+  if (!/\b(dmg|damage|poskozen\w*|bere|dava|zadava)\b/u.test(folded)) return null
+  const rows = getDb().prepare("SELECT text FROM rules_fts WHERE text LIKE '%|%' LIMIT 4000").all() as { text: string }[]
+  const tokens = contentWordsOf(question).filter(word => !['dmg', 'damage', 'poskozeni', 'bere', 'dava', 'zadava', 'kolik'].includes(word))
+  if (!tokens.length) return null
+  for (const row of rows) {
+    for (const line of row.text.split('\n')) {
+      if (!/^\s*\|/.test(line)) continue
+      const cells = line.split('|').map(cell => cell.trim()).filter(Boolean)
+      if (cells.length < 3) continue
+      const weapon = cells[0]
+      if (!/^[\p{L}][\p{L}\s'-]{2,30}$/u.test(weapon) || /^(weapon|melee|ranged|—|-+)$/iu.test(weapon)) continue
+      const foldedWeapon = foldCopilot(weapon)
+      if (!tokens.some(token => stemEquals(token, foldedWeapon.split(' ')[0] ?? '') || foldedWeapon.includes(token))) continue
+      const damage = /(\dd\d+(?:\s*\+\s*\d+)?)\s+(\w+)/u.exec(cells[1] ?? '')
+      if (!damage) continue
+      const type = DAMAGE_TYPE_CS[damage[2].toLowerCase()] ?? damage[2].toLowerCase()
+      const versatile = /versatile\s*\((\dd\d+)\)/iu.exec(line)
+      const parts = [`${weapon}: ${damage[1]} ${type} poškození`]
+      if (versatile) parts.push(`obouručně ${versatile[1]}`)
+      return { answer: `${parts.join(', ')}.`, evidenceText: line.replace(/^\s*\|\s*/, '').replace(/\s*\|\s*$/, '') }
+    }
+  }
+  return null
+}
+
+const SPELL_SCHOOL_CS: Record<string, string> = {
+  abjuration: 'abjurace', conjuration: 'konjurace', divination: 'věštění', enchantment: 'očarování',
+  evocation: 'evokace', illusion: 'iluze', necromancy: 'nekromancie', transmutation: 'transmutace'
+}
+const DAMAGE_TYPE_CS: Record<string, string> = {
+  acid: 'kyselinové', bludgeoning: 'drtivé', cold: 'chladné', fire: 'ohnivé', force: 'silové',
+  lightning: 'bleskové', necrotic: 'nekrotické', piercing: 'bodné', poison: 'jedové', psychic: 'psychické',
+  radiant: 'paprsčité', slashing: 'sečné', thunder: 'hromové'
+}
+
+type SrdSpellEntry = { name: string; folded: string; level: number | null; school: string; classes: string; damage: string | null }
+let srdSpellCache: SrdSpellEntry[] | null = null
+
+function srdSpells(): SrdSpellEntry[] {
+  if (srdSpellCache) return srdSpellCache
+  srdSpellCache = []
+  const root = builtinRulesReferenceRoot()
+  if (!root) return srdSpellCache
+  try {
+    const text = readFileSync(join(root, 'spells.md'), 'utf8')
+    const sections = text.split(/\n(?=####\s)/u)
+    for (const section of sections) {
+      const head = /^####\s+(.+?)\s*\n/u.exec(section)
+      const meta = /_((?:Level\s+(\d+)\s+)?([A-Z][a-z]+)(\s+Cantrip)?)\s*\(([^)]+)\)_/u.exec(section)
+      if (!head || !meta) continue
+      const damageMatch = /(\dd\d+(?:\s*\+\s*\d+)?)\s+(\w+)\s+damage/i.exec(section)
+      const damageType = damageMatch ? (DAMAGE_TYPE_CS[ damageMatch[2].toLowerCase()] ?? damageMatch[2].toLowerCase()) : null
+      srdSpellCache.push({
+        name: head[1].trim(),
+        folded: foldCopilot(head[1]),
+        level: meta[2] ? Number(meta[2]) : null,
+        school: meta[3],
+        classes: meta[5],
+        damage: damageMatch && damageType ? `${damageMatch[1]} ${damageType}` : null
+      })
+    }
+  } catch {
+    /* reference missing — lookup stays silent */
+  }
+  return srdSpellCache
+}
+
+/** "jaký level je fireball" — answered straight from the SRD spell header, never the LLM. */
+function srdSpellAnswer(question: string): { answer: string; evidenceText: string } | null {
+  const folded = foldCopilot(question)
+  if (!/\b(level|uroven|úroveň|lvl)\b/u.test(folded)) return null
+  const spells = srdSpells()
+  const hit = spells
+    .filter(spell => spell.folded.length >= 4 && folded.includes(spell.folded))
+    .sort((a, b) => b.folded.length - a.folded.length)[0]
+  if (!hit) return null
+  const school = SPELL_SCHOOL_CS[hit.school.toLowerCase()] ?? hit.school.toLowerCase()
+  const levelText = hit.level === null ? 'triček' : `${hit.level}. úroveň`
+  const parts = [`${hit.name}: ${levelText} (${school}; ${hit.classes})`]
+  if (hit.damage) parts.push(`${hit.damage} poškození`)
+  return { answer: `${parts.join('; ')}.`, evidenceText: `${hit.name} — ${hit.level === null ? `${hit.school} Cantrip` : `Level ${hit.level} ${hit.school}`} (${hit.classes})` }
+}
+
+function simpleHashText(text: string): number {
+  return [...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7)
+}
+
+const CREATURE_NAME_POOLS: { pattern: RegExp; label: string; names: string[]; statblock: string }[] = [
+  { pattern: /\btrpasl\w*|dwarf\w*/u, label: 'trpasličí bojovník', names: ['Borin Železnobrad', 'Thrain Kamenpěst', 'Karrak Štítonos', 'Harbek Oheňvlas', 'Dain Kladivák', 'Brunhilda Sekerka'],
+    statblock: 'AC 14, HP 30 (4d8+12), rychlost 25 ft.; bojová sekera +5 (1d8+3 sečné), odolnost vůči jedům, temný zrak 60 ft.' },
+  { pattern: /\belf\w*/u, label: 'elfí hraničář', names: ['Aerion Listoví', 'Faelar Střibrnovětvi', 'Liriel Měsíčnísvit', 'Thandor Jelenižrak', 'Sylvaris Tichošlápek'],
+    statblock: 'AC 13, HP 22 (4d8+4), rychlost 30 ft.; dlouhý meč +5 (1d8+3), dlouhý luk +5 (1d8+3), temný zrak 60 ft.' },
+  { pattern: /\b(ork|orc)\w*/u, label: 'orkský drsný bojovník', names: ['Gorash Krvaváčelist', 'Morg Zlomenýkel', 'Durzum Hněvokřik', 'Rukgash Černopěst'],
+    statblock: 'AC 13, HP 26 (3d8+12), rychlost 30 ft.; obouruční sekera +5 (1d12+3), agresivní postup' },
+  { pattern: /\bgoblin\w*|\bskřet\w*/u, label: 'gobliní šmejd', names: ['Škrk Špinavoprst', 'Nix Rychlonožka', 'Zubek Ostrozub', 'Blix Špehoun'],
+    statblock: 'AC 12, HP 9 (2d6+2), rychlost 30 ft.; shivek +4 (1d4+2), hbitý únik (disengage jako bonusová akce)' },
+  { pattern: /\bgnom\w*/u, label: 'gnomí vynálezce', names: ['Fizzle Bubenka', 'Wrenn Zlatáruka', 'Pip Kolečko'],
+    statblock: 'AC 12, HP 7 (2d6), rychlost 25 ft.; dýka +3 (1d4+1), důvtipné triky' },
+]
+const GENERIC_CREATURE_NAMES = ['Marek Šedivák', 'Dusan Chraplavý', 'Rotta Jednooká', 'Korvin Mlčenlivý', 'Alena Rychlá']
+
+/** Random creature naming is creative improvisation, not a lore lookup — build it
+ * deterministically so it never waits for the LLM and never gets rejected as ungrounded. */
+function creatureNamingAnswer(campaign: string, question: string): { answer: string } | null {
+  const folded = foldCopilot(question)
+  if (!/\bjmen\w*\b/u.test(folded)) return null
+  const wantsStatblock = /\bstat\s*block|statblock|staty\b/u.test(folded) || /\b(ac|hp|zivoty|bod\w*\s+zivot)\b/u.test(folded)
+  const pool = CREATURE_NAME_POOLS.find(entry => entry.pattern.test(folded))
+  const names = pool?.names ?? GENERIC_CREATURE_NAMES
+  const name = names[simpleHashText(`${campaign}:creature:${folded}`) % names.length]
+  const label = pool?.label ?? 'všední nepřítel'
+  const statblock = pool?.statblock ?? 'AC 12, HP 11 (2d8+2), rychlost 30 ft.; meč +3 (1d6+1)'
+  const base = wantsStatblock
+    ? `${name} — improvizovaný ${label}: ${statblock.replace(/[.\s]+$/u, '')}.`
+    : `${name} — improvizovaný ${label}.`
+  return { answer: base }
 }
 
 async function generate(kind: 'auto' | 'manual', question: string, category: CopilotCategory | undefined, signal: AbortSignal | undefined, identity: number): Promise<void> {
@@ -881,9 +1009,13 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
       const openQuotes = (card.content.match(/„/g) ?? []).length
       const closeQuotes = (card.content.match(/“/g) ?? []).length
       const unbalancedQuote = openQuotes > closeQuotes || (card.content.match(/"/g) ?? []).length % 2 === 1
-      const inventedMechanics = unsupportedMechanicalClaims(card.content, [...relevantSources.map(sourceText), provenance.evidenceText ?? ''].filter(Boolean)).length > 0
+      const inventedMechanics = !creativeRequest && unsupportedMechanicalClaims(card.content, [...relevantSources.map(sourceText), provenance.evidenceText ?? ''].filter(Boolean)).length > 0
       const topicalSources = relevantSources.length ? relevantSources : included
-      const topicallyAnchored = !creativeRequest || overlapWithQuery(card.content) >= 1 || topicalSources.some(source => stemOverlap(card.content, sourceText(source)) >= 1)
+      const creativeShapeSatisfied = creativeRequest && (
+        (/\bstat\s*block|statblock|staty\b/u.test(foldCopilot(question)) && /\bac\s*\d+/i.test(card.content) && /\bhp\s*\d+/i.test(card.content))
+        || (/\bjmen\w*\b/u.test(foldCopilot(question)) && /[\p{Lu}][\p{Ll}]{2,}\s+[\p{Lu}][\p{Ll}]{2,}/u.test(card.content))
+        || (/„[^“]+“/u.test(card.content)))
+      const topicallyAnchored = !creativeRequest || overlapWithQuery(card.content) >= 1 || creativeShapeSatisfied || topicalSources.some(source => stemOverlap(card.content, sourceText(source)) >= 1)
       if (!grounded || weakAdvice || contradicted || malformedNamingAnswer || unbalancedQuote || inventedMechanics || !topicallyAnchored || copiedSource) {
         return failValidation(contradicted ? 'contradicted' : inventedMechanics ? 'mechanics' : malformedNamingAnswer ? 'format' : copiedSource ? 'copy' : 'ungrounded', card.content)
       }
@@ -912,8 +1044,8 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
         const overlap = [...stems].filter(stem => other.has(stem)).length
         return longestSalientSharedRun(content) >= 5 || (stems.size >= 4 && other.size >= 4 && overlap / Math.min(stems.size, other.size) >= threshold)
       }
-      const duplicateWindowMs = kind === 'auto' ? 180000 : 600000
-      if (recent.some(c => Date.now() - Date.parse(c.created_at.replace(' ', 'T') + (c.created_at.includes('Z') ? '' : 'Z')) < duplicateWindowMs && (foldCopilot(c.content) === folded || (card.evidence !== 'source' && repetitive(c.content))))) {
+      const duplicateWindowMs = 180000
+      if (kind === 'auto' && recent.some(c => Date.now() - Date.parse(c.created_at.replace(' ', 'T') + (c.created_at.includes('Z') ? '' : 'Z')) < duplicateWindowMs && (foldCopilot(c.content) === folded || (card.evidence !== 'source' && repetitive(c.content))))) {
         return failValidation('duplicate', card.content)
       }
       const id = insertAssistantHint({ campaign, session_id: sessionId, kind: kind === 'auto' ? 'auto' : 'custom', content: card.content, prompt_hint: question })
@@ -941,6 +1073,14 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
     const creativeNpcName = effectiveCategory === 'npc' ? npcNameFor(npcSources) ?? contextualNpcNameFor(npcSources) : null
     const creativeNpcEvidence = bestNpcSentence(npcSources, creativeNpcName)
     const simpleHash = (text: string): number => [...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7)
+    const creatureAnswer = creatureNamingAnswer(campaign, question)
+    if (creatureAnswer && (effectiveCategory === 'npc' || effectiveCategory === 'combat' || effectiveCategory === 'now')) {
+      metric.firstTextMs = performance.now() - started
+      metric.outputChars = creatureAnswer.answer.length
+      metric.outputPreview = creatureAnswer.answer
+      metric.estimatedUsage = false
+      if (accept(creatureAnswer.answer, { forceEvidence: 'idea' })) return
+    }
     if (namingNpcRequest(question, effectiveCategory) && creativeNpcName) {
       const foldedEvidence = foldCopilot(creativeNpcEvidence ?? '')
       const secret = /ztrat\w*\s+map\w*/u.test(foldedEvidence) && /sklep/u.test(foldedEvidence) ? 'ztracenou mapu a strach ze sklepa'
@@ -1007,6 +1147,22 @@ async function generate(kind: 'auto' | 'manual', question: string, category: Cop
       metric.estimatedUsage = false
       if (!accept(deterministic, { evidenceText: damageFact.fact.evidenceSentence }) && kind === 'manual') throw new Error('Odpověď by byla opakováním nedávné karty. Upřesni dotaz.')
       return
+    }
+    const weaponAnswer = damageFact ? null : weaponDamageAnswer(question)
+    if (weaponAnswer) {
+      metric.firstTextMs = performance.now() - started
+      metric.outputChars = weaponAnswer.answer.length
+      metric.outputPreview = weaponAnswer.answer
+      metric.estimatedUsage = false
+      if (accept(weaponAnswer.answer, { evidenceText: weaponAnswer.evidenceText, forceEvidence: 'source' })) return
+    }
+    const srdAnswer = srdSpellAnswer(question)
+    if (srdAnswer) {
+      metric.firstTextMs = performance.now() - started
+      metric.outputChars = srdAnswer.answer.length
+      metric.outputPreview = srdAnswer.answer
+      metric.estimatedUsage = false
+      if (accept(srdAnswer.answer, { evidenceText: srdAnswer.evidenceText, forceEvidence: 'source' })) return
     }
     const spellAnswer = npcSpellAnswer(campaign, question)
     if (spellAnswer) {
