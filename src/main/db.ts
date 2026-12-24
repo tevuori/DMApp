@@ -2,7 +2,7 @@ import { app } from 'electron'
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import type {
   CanonEvent,
   CanonFact,
@@ -30,6 +30,9 @@ import type {
   SessionUiState,
   AssistantHint, AssistantHintStatus, TranscriptSegment
 } from '../shared/types'
+import type { PartyBackup } from '../shared/partyBackup'
+import { CAMPAIGN_BACKUP_COLUMNS } from '../shared/campaignBackup'
+import type { CampaignBackup, CampaignBackupRow, CampaignBackupTable } from '../shared/campaignBackup'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
 import { serializeAssistantActionSuggestions } from '../shared/assistantActions'
 
@@ -316,11 +319,12 @@ export function getDb(): Database.Database {
     CREATE TABLE IF NOT EXISTS entity (
       id INTEGER PRIMARY KEY,
       campaign TEXT NOT NULL,
-      type TEXT NOT NULL DEFAULT 'npc' CHECK(type IN ('npc','place','faction','artifact')),
+      type TEXT NOT NULL DEFAULT 'npc' CHECK(type IN ('npc','place','faction','artifact','custom')),
       name TEXT NOT NULL,
       role TEXT DEFAULT '',
       status TEXT DEFAULT '',
       notes TEXT DEFAULT '',
+      custom_type TEXT NOT NULL DEFAULT '',
       UNIQUE(campaign, type, name)
     );
     CREATE TABLE IF NOT EXISTS entity_alias (
@@ -432,6 +436,7 @@ export function getDb(): Database.Database {
   if (!cols.includes('source_ref')) {
     db.exec("ALTER TABLE canon_fact ADD COLUMN source_ref TEXT DEFAULT ''")
   }
+  migrateEntityCustomTypes(db)
   // FTS external-content table has no update trigger in early DBs — without it
   // edited fact texts would stay stale in the index
   const hasUpdateTrigger = (db
@@ -487,6 +492,48 @@ function getDbCols(database: Database.Database, table: string): string[] {
   return (database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
     (c) => c.name
   )
+}
+
+function migrateEntityCustomTypes(database: Database.Database): void {
+  const columns = getDbCols(database, 'entity')
+  const tableSql = (
+    database
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'entity'")
+      .get() as { sql: string } | undefined
+  )?.sql ?? ''
+  if (columns.includes('custom_type') && tableSql.includes("'custom'")) return
+
+  database.pragma('foreign_keys = OFF')
+  let transactionStarted = false
+  try {
+    database.exec('BEGIN IMMEDIATE')
+    transactionStarted = true
+    const customTypeExpr = columns.includes('custom_type') ? "COALESCE(custom_type, '')" : "''"
+    database.exec(`
+      CREATE TABLE entity_new (
+        id INTEGER PRIMARY KEY,
+        campaign TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'npc' CHECK(type IN ('npc','place','faction','artifact','custom')),
+        name TEXT NOT NULL,
+        role TEXT DEFAULT '',
+        status TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        custom_type TEXT NOT NULL DEFAULT '',
+        UNIQUE(campaign, type, name)
+      );
+      INSERT INTO entity_new (id, campaign, type, name, role, status, notes, custom_type)
+        SELECT id, campaign, type, name, role, status, notes, ${customTypeExpr} FROM entity;
+      DROP TABLE entity;
+      ALTER TABLE entity_new RENAME TO entity;
+    `)
+    database.exec('COMMIT')
+    transactionStarted = false
+  } catch (error) {
+    if (transactionStarted) database.exec('ROLLBACK')
+    throw error
+  } finally {
+    database.pragma('foreign_keys = ON')
+  }
 }
 
 /** older DBs lack the canon_fact.pc column — add it in place */
@@ -743,14 +790,21 @@ export function listEntities(campaign: string): EntityWithAliases[] {
   return rows.map((e) => ({ ...e, aliases: byEntity.get(e.id) ?? [] }))
 }
 
-export function upsertEntity(e: Omit<DbEntity, 'id'>): void {
+export function upsertEntity(
+  e: Omit<DbEntity, 'id' | 'custom_type'> & { custom_type?: string }
+): void {
+  const customType = e.type === 'custom' ? (e.custom_type ?? '').trim() : ''
+  if (e.type === 'custom' && (!customType || customType.length > 60)) {
+    throw new Error('Vlastní typ entity musí mít 1 až 60 znaků.')
+  }
   getDb()
     .prepare(
-      `INSERT INTO entity (campaign, type, name, role, status, notes)
-       VALUES (@campaign, @type, @name, @role, @status, @notes)
-       ON CONFLICT(campaign, type, name) DO UPDATE SET role = excluded.role`
+      `INSERT INTO entity (campaign, type, name, role, status, notes, custom_type)
+       VALUES (@campaign, @type, @name, @role, @status, @notes, @custom_type)
+       ON CONFLICT(campaign, type, name) DO UPDATE SET
+         role = excluded.role, custom_type = excluded.custom_type`
     )
-    .run(e)
+    .run({ ...e, custom_type: customType })
 }
 
 export function updateEntity(
@@ -2429,6 +2483,320 @@ export function listPcItems(pcId: number): PcItem[] {
   return getDb()
     .prepare('SELECT * FROM pc_item WHERE pc_id = ? ORDER BY id')
     .all(pcId) as PcItem[]
+}
+
+export function importPartyBackup(campaign: string, backup: PartyBackup): number {
+  const database = getDb()
+  const insertPc = database.prepare(
+    `INSERT INTO pc (campaign, name, player, class_name, level, ac, max_hp, hp,
+      dex_mod, data_json, perc_bonus, ins_bonus, inv_bonus, languages, conditions, notes)
+     VALUES (@campaign, @name, @player, @className, @level, @ac, @maxHp, @hp,
+      @dexMod, @dataJson, @percBonus, @insBonus, @invBonus, @languages, @conditions, @notes)`
+  )
+  const insertItem = database.prepare(
+    'INSERT INTO pc_item (pc_id, item, attuned, note) VALUES (?, ?, ?, ?)'
+  )
+
+  const importAll = database.transaction(() => {
+    for (const character of backup.characters) {
+      const { items, ...fields } = character
+      const result = insertPc.run({ campaign, ...fields })
+      const pcId = Number(result.lastInsertRowid)
+      for (const item of items) {
+        insertItem.run(pcId, item.item, item.attuned ? 1 : 0, item.note)
+      }
+    }
+    return backup.characters.length
+  })
+
+  return importAll()
+}
+
+export function exportCampaignDatabase(campaign: string): CampaignBackup['data'] {
+  const queries: Record<CampaignBackupTable, string> = {
+    npc: 'SELECT * FROM npc WHERE campaign = ? ORDER BY id',
+    npc_relation: `SELECT r.* FROM npc_relation r
+      JOIN npc a ON a.id = r.npc_a JOIN npc b ON b.id = r.npc_b
+      WHERE a.campaign = ? AND b.campaign = ? ORDER BY r.id`,
+    canon_fact: 'SELECT * FROM canon_fact WHERE campaign = ? ORDER BY id',
+    canon_event: `SELECT e.* FROM canon_event e
+      JOIN canon_fact f ON f.id = e.fact_id WHERE f.campaign = ? ORDER BY e.id`,
+    hook: 'SELECT * FROM hook WHERE campaign = ? ORDER BY id',
+    loot_item: 'SELECT * FROM loot_item WHERE campaign = ? ORDER BY id',
+    asset: 'SELECT * FROM asset WHERE campaign = ? ORDER BY id',
+    combat: 'SELECT * FROM combat WHERE campaign = ? ORDER BY created_at, id',
+    combat_event: 'SELECT * FROM combat_event WHERE campaign = ? ORDER BY id',
+    encounter_preset: 'SELECT * FROM encounter_preset WHERE campaign = ? ORDER BY id',
+    session_run: 'SELECT * FROM session_run WHERE campaign = ? ORDER BY id',
+    session_event: 'SELECT * FROM session_event WHERE campaign = ? ORDER BY id',
+    transcript_segment: 'SELECT * FROM transcript_segment WHERE campaign = ? ORDER BY id',
+    transcript_correction: 'SELECT * FROM transcript_correction WHERE campaign = ? ORDER BY id',
+    assistant_hint: 'SELECT * FROM assistant_hint WHERE campaign = ? ORDER BY id',
+    assistant_usage: 'SELECT * FROM assistant_usage WHERE campaign = ? ORDER BY id',
+    session_memory: 'SELECT * FROM session_memory WHERE campaign = ? ORDER BY session_id',
+    assistant_scan_state: 'SELECT * FROM assistant_scan_state WHERE campaign = ? ORDER BY session_id',
+    pc: 'SELECT * FROM pc WHERE campaign = ? ORDER BY id',
+    pc_item: `SELECT i.* FROM pc_item i JOIN pc p ON p.id = i.pc_id
+      WHERE p.campaign = ? ORDER BY i.id`,
+    entity: 'SELECT * FROM entity WHERE campaign = ? ORDER BY id',
+    entity_alias: 'SELECT * FROM entity_alias WHERE campaign = ? ORDER BY id',
+    session_ui_state: 'SELECT * FROM session_ui_state WHERE campaign = ? ORDER BY file_rel',
+    dice_macro: 'SELECT * FROM dice_macro WHERE campaign = ? ORDER BY id'
+  }
+  const output = {} as CampaignBackup['data']
+  const database = getDb()
+  for (const table of Object.keys(CAMPAIGN_BACKUP_COLUMNS) as CampaignBackupTable[]) {
+    const statement = database.prepare(queries[table])
+    const rows = table === 'npc_relation' ? statement.all(campaign, campaign) : statement.all(campaign)
+    output[table] = rows as CampaignBackupRow[]
+  }
+  return output
+}
+
+export function importCampaignDatabase(
+  targetCampaign: string,
+  sourceCampaign: string,
+  data: CampaignBackup['data']
+): void {
+  const database = getDb()
+  const idMaps = {
+    npc: new Map<number, number>(),
+    canon_fact: new Map<number, number>(),
+    pc: new Map<number, number>(),
+    entity: new Map<number, number>(),
+    session_run: new Map<number, number>(),
+    combat: new Map<string, string>()
+  }
+  const campaignPath = (value: string): string => {
+    if (!value) return value
+    const clean = value.replace(/\\/g, '/').replace(/^\.\/+/, '')
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(clean)) return value
+    const hasFileShape = clean.includes('/') || /\.[a-z0-9]{1,8}(?:$|[#:]|\?)/i.test(clean)
+    if (!hasFileShape && sourceCampaign === '.') return value
+    let relativePath = clean
+    if (sourceCampaign !== '.' && clean.startsWith(`${sourceCampaign}/`)) {
+      relativePath = clean.slice(sourceCampaign.length + 1)
+    } else if (sourceCampaign !== '.' && clean === sourceCampaign) {
+      relativePath = ''
+    } else if (sourceCampaign !== '.' && !hasFileShape) {
+      return value
+    }
+    if (!relativePath) return targetCampaign
+    if (relativePath.startsWith('/') || relativePath.split('/').includes('..')) {
+      throw new Error('Záloha obsahuje neplatný odkaz na soubor kampaně.')
+    }
+    return `${targetCampaign}/${relativePath}`
+  }
+  const insertRows = (
+    table: CampaignBackupTable,
+    rows: CampaignBackupRow[],
+    omitted: readonly string[],
+    transform: (row: CampaignBackupRow) => Record<string, unknown> = (row) => row
+  ): number[] => {
+    const columns = (CAMPAIGN_BACKUP_COLUMNS[table] as readonly string[]).filter(
+      (column) => !omitted.includes(column)
+    )
+    const statement = database.prepare(
+      `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((column) => `@${column}`).join(', ')})`
+    )
+    return rows.map((row) => {
+      const transformed = transform(row)
+      const values = Object.fromEntries(columns.map((column) => [column, transformed[column]]))
+      const result = statement.run(values)
+      return Number(result.lastInsertRowid)
+    })
+  }
+  const mappedRows = (
+    table: CampaignBackupTable,
+    rows: CampaignBackupRow[],
+    map: Map<number, number>,
+    omitted: readonly string[],
+    transform: (row: CampaignBackupRow) => Record<string, unknown>
+  ): void => {
+    const ids = insertRows(table, rows, omitted, transform)
+    rows.forEach((row, index) => {
+      if (typeof row.id === 'number') map.set(row.id, ids[index])
+    })
+  }
+  const mappedId = (map: Map<number, number>, row: CampaignBackupRow, column: string): number => {
+    const oldId = row[column]
+    const newId = typeof oldId === 'number' ? map.get(oldId) : undefined
+    if (newId === undefined) throw new Error(`Záloha obsahuje neplatný odkaz (${column}).`)
+    return newId
+  }
+  const importAll = database.transaction(() => {
+    mappedRows('npc', data.npc, idMaps.npc, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign
+    }))
+    insertRows('npc_relation', data.npc_relation, ['id'], (row) => ({
+      ...row,
+      npc_a: mappedId(idMaps.npc, row, 'npc_a'),
+      npc_b: mappedId(idMaps.npc, row, 'npc_b')
+    }))
+
+    mappedRows('canon_fact', data.canon_fact, idMaps.canon_fact, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign,
+      source_ref: typeof row.source_ref === 'string' ? campaignPath(row.source_ref) : row.source_ref
+    }))
+    insertRows('canon_event', data.canon_event, ['id'], (row) => ({
+      ...row,
+      fact_id: mappedId(idMaps.canon_fact, row, 'fact_id')
+    }))
+
+    insertRows('hook', data.hook, ['id'], (row) => ({ ...row, campaign: targetCampaign }))
+    insertRows('loot_item', data.loot_item, ['id'], (row) => ({ ...row, campaign: targetCampaign }))
+    insertRows('asset', data.asset, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign,
+      path: typeof row.path === 'string' ? campaignPath(row.path) : row.path
+    }))
+
+    for (const row of data.combat) {
+      const oldId = row.id
+      if (typeof oldId !== 'string') throw new Error('Záloha obsahuje neplatný identifikátor combatu.')
+      idMaps.combat.set(oldId, randomUUID())
+    }
+    insertRows('combat', data.combat, [], (row) => ({
+      ...row,
+      id: idMaps.combat.get(String(row.id)),
+      campaign: targetCampaign,
+      file_rel: typeof row.file_rel === 'string' ? campaignPath(row.file_rel) : row.file_rel
+    }))
+    insertRows('combat_event', data.combat_event, ['id'], (row) => {
+      const newCombatId = typeof row.combat_id === 'string' ? idMaps.combat.get(row.combat_id) : undefined
+      if (!newCombatId) throw new Error('Záloha obsahuje událost bez odpovídajícího combatu.')
+      return {
+        ...row,
+        combat_id: newCombatId,
+        campaign: targetCampaign,
+        file_rel: typeof row.file_rel === 'string' ? campaignPath(row.file_rel) : row.file_rel
+      }
+    })
+
+    insertRows('encounter_preset', data.encounter_preset, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign,
+      file_rel: typeof row.file_rel === 'string' ? campaignPath(row.file_rel) : row.file_rel
+    }))
+
+    mappedRows('session_run', data.session_run, idMaps.session_run, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign,
+      file_rel: typeof row.file_rel === 'string' ? campaignPath(row.file_rel) : row.file_rel
+    }))
+    insertRows('session_event', data.session_event, ['id'], (row) => ({
+      ...row,
+      session_id: mappedId(idMaps.session_run, row, 'session_id'),
+      campaign: targetCampaign
+    }))
+    insertRows('transcript_segment', data.transcript_segment, ['id'], (row) => ({
+      ...row,
+      session_id:
+        typeof row.session_id === 'number' ? idMaps.session_run.get(row.session_id) ?? null : null,
+      campaign: targetCampaign
+    }))
+    insertRows('transcript_correction', data.transcript_correction, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign
+    }))
+    insertRows('assistant_hint', data.assistant_hint, ['id'], (row) => ({
+      ...row,
+      session_id:
+        typeof row.session_id === 'number' ? idMaps.session_run.get(row.session_id) ?? null : null,
+      campaign: targetCampaign
+    }))
+    insertRows('assistant_usage', data.assistant_usage, ['id'], (row) => ({
+      ...row,
+      session_id:
+        typeof row.session_id === 'number' ? idMaps.session_run.get(row.session_id) ?? null : null,
+      campaign: targetCampaign
+    }))
+    insertRows('session_memory', data.session_memory, [], (row) => ({
+      ...row,
+      session_id: mappedId(idMaps.session_run, row, 'session_id'),
+      campaign: targetCampaign
+    }))
+    insertRows('assistant_scan_state', data.assistant_scan_state, [], (row) => ({
+      ...row,
+      session_id: mappedId(idMaps.session_run, row, 'session_id'),
+      campaign: targetCampaign
+    }))
+
+    mappedRows('pc', data.pc, idMaps.pc, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign
+    }))
+    insertRows('pc_item', data.pc_item, ['id'], (row) => ({
+      ...row,
+      pc_id: mappedId(idMaps.pc, row, 'pc_id')
+    }))
+    const updateCombatState = database.prepare('UPDATE combat SET state_json = ? WHERE id = ?')
+    for (const row of data.combat) {
+      const oldId = row.id
+      const newId = typeof oldId === 'string' ? idMaps.combat.get(oldId) : undefined
+      if (!newId || typeof row.state_json !== 'string') {
+        throw new Error('Záloha obsahuje neplatný stav combatu.')
+      }
+      let state: unknown
+      try {
+        state = JSON.parse(row.state_json)
+      } catch {
+        throw new Error('Záloha obsahuje poškozený stav combatu.')
+      }
+      if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new Error('Záloha obsahuje neplatný stav combatu.')
+      }
+      const combatState = state as Record<string, unknown>
+      if (!Array.isArray(combatState.combatants)) {
+        throw new Error('Záloha obsahuje neplatný seznam bojovníků.')
+      }
+      combatState.combatants = combatState.combatants.map((entry) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw new Error('Záloha obsahuje neplatného bojovníka.')
+        }
+        const combatant = { ...(entry as Record<string, unknown>) }
+        if (typeof combatant.pcId === 'number') {
+          const mappedPcId = idMaps.pc.get(combatant.pcId)
+          if (mappedPcId === undefined) delete combatant.pcId
+          else combatant.pcId = mappedPcId
+        }
+        return combatant
+      })
+      if (Array.isArray(combatState.partyAutoLoadedIds)) {
+        combatState.partyAutoLoadedIds = combatState.partyAutoLoadedIds
+          .map((oldPcId) =>
+            typeof oldPcId === 'number' ? idMaps.pc.get(oldPcId) : undefined
+          )
+          .filter((newPcId): newPcId is number => newPcId !== undefined)
+      }
+      combatState.id = newId
+      combatState.campaign = targetCampaign
+      combatState.fileRel = typeof row.file_rel === 'string' ? campaignPath(row.file_rel) : ''
+      updateCombatState.run(JSON.stringify(combatState), newId)
+    }
+    mappedRows('entity', data.entity, idMaps.entity, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign
+    }))
+    insertRows('entity_alias', data.entity_alias, ['id'], (row) => ({
+      ...row,
+      entity_id: mappedId(idMaps.entity, row, 'entity_id'),
+      campaign: targetCampaign
+    }))
+    insertRows('session_ui_state', data.session_ui_state, [], (row) => ({
+      ...row,
+      campaign: targetCampaign,
+      file_rel: typeof row.file_rel === 'string' ? campaignPath(row.file_rel) : row.file_rel
+    }))
+    insertRows('dice_macro', data.dice_macro, ['id'], (row) => ({
+      ...row,
+      campaign: targetCampaign
+    }))
+  })
+
+  importAll()
 }
 
 export function addPcItem(pcId: number, item: string, note: string, attuned: boolean): number {

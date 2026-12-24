@@ -30,6 +30,8 @@ interface Props {
   docContent: string
   llmReady: boolean
   onOpenSettings: () => void
+  onShowPlayer: (title: string, showParty: boolean) => void
+  onCurtainPlayer: () => void
 }
 
 const fmtMin = (sec: number): string => `${Math.round(sec / 60)} min`
@@ -43,7 +45,9 @@ export function SessionPanel({
   docMeta,
   docContent,
   llmReady,
-  onOpenSettings
+  onOpenSettings,
+  onShowPlayer,
+  onCurtainPlayer
 }: Props): React.JSX.Element {
   const sections = useMemo(
     () => (docMeta?.headings ?? []).filter((h) => h.depth === 2),
@@ -84,6 +88,8 @@ export function SessionPanel({
   // party PCs — passive skill surfacing + hook assignment dropdown
   const [pcs, setPcs] = useState<PlayerCharacter[]>([])
   const [showPassives, setShowPassives] = useState(true)
+  const [showPartyOnPlayer, setShowPartyOnPlayer] = useState(false)
+  useEffect(() => setShowPartyOnPlayer(false), [campaignId])
   useEffect(() => {
     if (!campaignId) return
     const load = (): void => {
@@ -812,6 +818,30 @@ export function SessionPanel({
                 }
               >
                 ↗ dokument
+              </button>
+              <label className="now-player-party" title="Na hráčskou obrazovku pošle jen jména a HP družiny">
+                <input
+                  type="checkbox"
+                  checked={showPartyOnPlayer}
+                  onChange={(event) => setShowPartyOnPlayer(event.target.checked)}
+                />
+                Družina
+              </label>
+              <button
+                type="button"
+                className="small-btn"
+                onClick={() => onShowPlayer(sceneLabel(currentHeading.anchor), showPartyOnPlayer)}
+                title="Zobrazí název scény a pouze výslovně povolené údaje družiny"
+              >
+                Zobrazit hráčům
+              </button>
+              <button
+                type="button"
+                className="ghost small-btn"
+                onClick={onCurtainPlayer}
+                title="Okamžitě skryje obsah hráčské obrazovky"
+              >
+                Zatáhnout
               </button>
             </span>
           </div>

@@ -150,6 +150,30 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   (Ctrl+Shift+K hod, +N další scéna, +J poznámka, +P read-aloud,
   +S spoilery) a F1/Ctrl+/ help overlay
 
+## Session Desk a rozšíření inspirovaná MITHOS
+
+- ✅ Session Desk zůstává výchozí pracovní plochou: aktivní scéna, pacing,
+  party summary a live log jsou dostupné bez nahrazení stávajících panelů.
+  Akce „Zobrazit hráčům“ a „Zatáhnout“ jsou přímo u právě hrané scény.
+- ✅ Hráčská obrazovka je samostatné, sandboxované read-only okno s vlastním
+  minimálním preload API. GM výslovně publikuje název, obrázek z galerie a
+  volitelně pouze jména a HP družiny; tajné poznámky, kanon, AI výstup a GM UI
+  se do snapshotu nekopírují. Galerie také umožňuje přímo zobrazit mapu/handout.
+- ✅ Družina zachovává D&D výpočty a současně dovoluje vlastní atributy a
+  libovolně pojmenované stavy. Entity podporují vlastní typy bez změny
+  výchozích kategorií NPC/míst/frakcí/artefaktů.
+- ✅ Verzovaný export/import kampaně přenáší kampaní soubory a související
+  strukturovaná data včetně session historie. Import vytvoří novou kampaň,
+  remapuje interní ID a cesty souborů a při chybě databázové transakce odstraní
+  nově vytvořenou složku. Záloha družiny zůstává dostupná samostatně.
+  Archiv zahrnuje běžné textové, obrazové, PDF, audio a datové soubory;
+  souhrnná velikost souborů kampaně je omezena na 100 MB (výsledný JSON
+  nejvýše 200 MB). Globální nastavení, tajné klíče, AI write/rollback
+  snapshoty, provozní logy a data ostatních kampaní se neexportují.
+- Dungeon Revealer zůstává specializovaným mapovým editorem pro tokeny a fog;
+  DMApp nepřidává paralelní editor map ani další izolované generátory bez
+  ověřené poptávky. Kalendář/počasí zůstávají odložené.
+
 ## Poznámky k LLM
 
 - opencode free chat modely vrací HTTP 403 mimo OpenCode klienta — pro appku

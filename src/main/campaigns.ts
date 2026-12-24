@@ -6,6 +6,22 @@ import { getSettings } from './settings'
 const MD = new Set(['.md', '.markdown', '.txt'])
 const IMG = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'])
 const PDF = new Set(['.pdf'])
+const ARCHIVE_EXT = new Set([
+  ...MD,
+  ...IMG,
+  ...PDF,
+  '.mp3',
+  '.ogg',
+  '.wav',
+  '.m4a',
+  '.flac',
+  '.opus',
+  '.json',
+  '.csv',
+  '.xml',
+  '.yaml',
+  '.yml'
+])
 
 /** Directories that are tooling/projects, not campaign content */
 export const IGNORED_DIRS = new Set([
@@ -76,6 +92,57 @@ export function scanDir(
       /* skip */
     }
   }
+  return out.sort((a, b) => a.rel.localeCompare(b.rel, 'cs'))
+}
+
+export function scanCampaignArchiveFiles(campaign: string): CampaignFile[] {
+  const root = getSettings().workspaceRoot
+  const start = campaign === '.' ? root : join(root, campaign)
+  const rootReal = realpathSync(root)
+  const out: CampaignFile[] = []
+  const walk = (absDir: string, relDir: string, depth: number): void => {
+    let entries
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const abs = join(absDir, entry.name)
+      const rel = relDir ? posix.join(relDir, entry.name) : entry.name
+      if (entry.isDirectory()) {
+        if (
+          depth > 0 &&
+          !IGNORED_DIRS.has(entry.name) &&
+          !IGNORED_DIR_PREFIXES.some((prefix) => entry.name.startsWith(prefix))
+        ) {
+          walk(abs, rel, depth - 1)
+        }
+        continue
+      }
+      if (!entry.isFile() || IGNORED_FILES.has(entry.name)) continue
+      const ext = extname(entry.name).toLowerCase()
+      if (!ARCHIVE_EXT.has(ext)) continue
+      try {
+        const actualRel = relative(rootReal, realpathSync(abs))
+        if (actualRel === '..' || actualRel.startsWith('../') || actualRel.startsWith('..\\') || isAbsolute(actualRel)) {
+          continue
+        }
+        const fullRel = campaign === '.' ? rel : posix.join(campaign, rel)
+        out.push({
+          rel: fullRel,
+          name: basename(entry.name),
+          abs,
+          kind: kindOf(ext),
+          size: statSync(abs).size
+        })
+      } catch {
+        /* skip files that disappear during the scan */
+      }
+    }
+  }
+  walk(start, '', campaign === '.' ? 0 : 3)
   return out.sort((a, b) => a.rel.localeCompare(b.rel, 'cs'))
 }
 

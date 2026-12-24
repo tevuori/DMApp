@@ -15,14 +15,16 @@ const TYPE_META: [EntityType, string, string][] = [
   ['npc', '👤', 'NPC'],
   ['place', '📍', 'Místa'],
   ['faction', '⚑', 'Frakce'],
-  ['artifact', '🗝', 'Artefakty']
+  ['artifact', '🗝', 'Artefakty'],
+  ['custom', '✦', 'Vlastní typy']
 ]
 
 const TYPE_LABEL: Record<EntityType, string> = {
   npc: 'NPC',
   place: 'místo',
   faction: 'frakce',
-  artifact: 'artefakt'
+  artifact: 'artefakt',
+  custom: 'vlastní typ'
 }
 
 export function EntityPanel({
@@ -36,6 +38,7 @@ export function EntityPanel({
   const [selId, setSelId] = useState<number | null>(null)
   const [newName, setNewName] = useState('')
   const [newType, setNewType] = useState<EntityType>('place')
+  const [customType, setCustomType] = useState('')
 
   const reload = (): void => {
     if (!campaignId) return
@@ -72,14 +75,19 @@ export function EntityPanel({
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={async (e) => {
-            if (e.key === 'Enter' && newName.trim()) {
+            if (
+              e.key === 'Enter' &&
+              newName.trim() &&
+              (newType !== 'custom' || customType.trim())
+            ) {
               await window.api.upsertEntity({
                 campaign: campaignId,
                 type: newType,
                 name: newName.trim(),
                 role: '',
                 status: '',
-                notes: ''
+                notes: '',
+                custom_type: newType === 'custom' ? customType.trim() : ''
               })
               setNewName('')
               reload()
@@ -93,8 +101,17 @@ export function EntityPanel({
             </option>
           ))}
         </select>
+        {newType === 'custom' && (
+          <input
+            aria-label="Název vlastního typu entity"
+            placeholder="Typ entity"
+            maxLength={60}
+            value={customType}
+            onChange={(event) => setCustomType(event.target.value)}
+          />
+        )}
         <button
-          disabled={!newName.trim()}
+          disabled={!newName.trim() || (newType === 'custom' && !customType.trim())}
           onClick={async () => {
             await window.api.upsertEntity({
               campaign: campaignId,
@@ -102,9 +119,11 @@ export function EntityPanel({
               name: newName.trim(),
               role: '',
               status: '',
-              notes: ''
+              notes: '',
+              custom_type: newType === 'custom' ? customType.trim() : ''
             })
             setNewName('')
+            setCustomType('')
             reload()
           }}
         >
@@ -122,7 +141,10 @@ export function EntityPanel({
             {rows.map((e) => (
               <div key={e.id} className="npc-row static npc-click" onClick={() => setSelId(e.id)}>
                 <strong>{e.name}</strong>
-                <span className="muted">{e.role}</span>
+                <span className="muted">
+                  {e.type === 'custom' ? `${e.custom_type} · ` : ''}
+                  {e.role}
+                </span>
                 {e.aliases.length > 0 && (
                   <span className="muted small" title={e.aliases.join(', ')}>
                     ≈{e.aliases.length}
@@ -196,7 +218,10 @@ function EntityDetail({
         </button>
       </div>
       <h4 className="npc-detail-name">
-        {entity.name} <span className="muted">{TYPE_LABEL[entity.type]}</span>
+        {entity.name}{' '}
+        <span className="muted">
+          {entity.type === 'custom' ? entity.custom_type || TYPE_LABEL.custom : TYPE_LABEL[entity.type]}
+        </span>
       </h4>
 
       <h4 className="panel-h">Popis / role</h4>

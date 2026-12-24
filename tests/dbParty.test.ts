@@ -110,6 +110,87 @@ test('SQLite party CRUD, HP clamp, conditions, attunement limit and snapshot', a
     assert.ok(kinds.includes('pc_damage'))
     assert.ok(kinds.includes('pc_condition'))
     db.endSession(sessionId)
+
+    db.upsertNpc({ campaign: 'c1', name: 'Arven', role: 'průvodce', status: 'alive', canon: 0, notes: '' })
+    db.upsertNpc({ campaign: 'c1', name: 'Mora', role: 'čarodějka', status: 'alive', canon: 0, notes: '' })
+    db.addPcItem(id2, 'Kniha kouzel', '', false)
+    const npcs = db.listNpcs('c1')
+    db.addRelation(npcs[0].id, npcs[1].id, 'spojenci', 'důvěra')
+    db.upsertEntity({
+      campaign: 'c1',
+      type: 'custom',
+      custom_type: 'Řád',
+      name: 'Stříbrná věž',
+      role: 'tajná organizace',
+      status: 'aktivní',
+      notes: 'poznámka'
+    })
+    db.saveCombatState({
+      id: 'legacy-combat',
+      campaign: 'c1',
+      fileRel: 'c1/test.md',
+      name: 'Lesní setkání',
+      status: 'active',
+      round: 1,
+      activeId: 'mirela',
+      combatants: [
+        {
+          id: 'mirela',
+          kind: 'pc',
+          name: 'Mirela',
+          pcId: id2,
+          initiative: 14,
+          dexMod: 2,
+          maxHp: 24,
+          hp: 20,
+          tempHp: 0,
+          conditions: [],
+          concentration: null,
+          reactionUsed: false,
+          defeated: false,
+          sortOrder: 0
+        }
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    })
+
+    const campaignData = db.exportCampaignDatabase('c1')
+    const { parseCampaignBackup, CAMPAIGN_BACKUP_FORMAT, CAMPAIGN_BACKUP_VERSION } =
+      await import('../src/shared/campaignBackup.js')
+    const parsedBackup = parseCampaignBackup({
+      format: CAMPAIGN_BACKUP_FORMAT,
+      version: CAMPAIGN_BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      campaign: { id: 'c1', name: 'C1' },
+      files: [{ path: 'session.md', contentBase64: 'SGVsbG8=' }],
+      data: campaignData
+    })
+    assert.equal(parsedBackup.ok, true, parsedBackup.error)
+    assert.ok(parsedBackup.backup)
+    db.importCampaignDatabase('c2', 'c1', parsedBackup.backup.data)
+    assert.equal(db.listPcs('c2').length, db.listPcs('c1').length)
+    assert.equal(db.listPcItems(db.listPcs('c2')[0].id).length, 1)
+    assert.equal(db.listCanon('c2').length, db.listCanon('c1').length)
+    assert.equal(db.listRelations('c2').length, 1)
+    assert.equal(db.listEntities('c2').find((e) => e.name === 'Stříbrná věž')?.custom_type, 'Řád')
+    const copiedCombat = db.getActiveCombat('c2', 'c2/test.md')
+    assert.ok(copiedCombat)
+    assert.notEqual(copiedCombat.id, 'legacy-combat')
+    assert.equal(
+      copiedCombat.combatants[0].pcId,
+      db.listPcs('c2')[0].id,
+      'combat references must point at the newly imported PC row'
+    )
+    const copiedSession = db.listRecentSessions('c2')[0]
+    assert.ok(copiedSession)
+    assert.equal(copiedSession?.file_rel, 'c2/test.md')
+    assert.ok(db.listSessionEvents(copiedSession.id).some((event) => event.kind === 'pc_damage'))
+
+    const invalidCampaignData = structuredClone(campaignData)
+    invalidCampaignData.npc[1].name = invalidCampaignData.npc[0].name
+    assert.throws(() => db.importCampaignDatabase('c3', 'c1', invalidCampaignData))
+    assert.equal(db.listNpcs('c3').length, 0, 'failed imports roll back all inserted campaign rows')
   } finally {
     rmSync(userData, { recursive: true, force: true })
   }

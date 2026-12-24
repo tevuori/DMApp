@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { CopilotApi, CopilotSnapshot } from '../shared/copilot'
+import type { PlayerDisplayRequest } from '../shared/playerDisplay'
+import type { PartyBackup } from '../shared/partyBackup'
 
 const openFileListeners = new Set<(rel: string) => void>()
 let pendingOpenFile: string | null = null
@@ -80,6 +82,12 @@ import type {
 
 const api = {
   ...copilotApi,
+  openPlayerDisplay: (): Promise<boolean> => ipcRenderer.invoke('player-display:open'),
+  publishPlayerDisplay: (request: PlayerDisplayRequest): Promise<boolean> =>
+    ipcRenderer.invoke('player-display:publish', request),
+  curtainPlayerDisplay: (): Promise<boolean> => ipcRenderer.invoke('player-display:curtain'),
+  togglePlayerDisplayFullscreen: (): Promise<boolean> =>
+    ipcRenderer.invoke('player-display:fullscreen'),
   listCampaigns: () => ipcRenderer.invoke('campaigns:list'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s: SettingsSavePayload) =>
@@ -238,6 +246,28 @@ const api = {
   // --- party / PCs ---
   listPcs: (campaign: string): Promise<PlayerCharacter[]> =>
     ipcRenderer.invoke('party:list', campaign),
+  exportPartyBundle: (campaign: string): Promise<PartyBackup> =>
+    ipcRenderer.invoke('party:exportBundle', campaign),
+  importPartyBundle: (
+    campaign: string,
+    backup: unknown
+  ): Promise<{ ok: true; count: number } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('party:importBundle', campaign, backup),
+  exportCampaignBundle: (campaign: string) =>
+    ipcRenderer.invoke('campaign:exportBundle', campaign) as Promise<{
+      ok: boolean
+      cancelled?: boolean
+      filePath?: string
+      fileCount?: number
+    }>,
+  importCampaignBundle: () =>
+    ipcRenderer.invoke('campaign:importBundle') as Promise<{
+      ok: boolean
+      cancelled?: boolean
+      campaignId?: string
+      name?: string
+      fileCount?: number
+    }>,
   addPc: (p: Omit<PlayerCharacter, 'id'>) => ipcRenderer.invoke('party:add', p),
   updatePc: (id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>) =>
     ipcRenderer.invoke('party:update', id, fields),

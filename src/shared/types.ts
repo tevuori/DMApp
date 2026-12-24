@@ -180,7 +180,7 @@ export interface NpcRelation {
 
 // ---- lore entities (NPC / místa / frakce / artefakty) ----
 
-export type EntityType = 'npc' | 'place' | 'faction' | 'artifact'
+export type EntityType = 'npc' | 'place' | 'faction' | 'artifact' | 'custom'
 
 export interface DbEntity {
   id: number
@@ -190,6 +190,7 @@ export interface DbEntity {
   role: string
   status: string
   notes: string
+  custom_type: string
 }
 
 export interface EntityAlias {

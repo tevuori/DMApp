@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PcItem, PlayerCharacter, PartySnapshot } from '../../../shared/types'
 import { ATTUNEMENT_LIMIT, canAttune, parsePcConditions, passiveScore } from '../../../shared/partyMath'
 import { parsePcSheetData } from '../../../shared/pcSheet'
+import { parsePcCustomFields, withPcCustomFields } from '../lib/pcCustomFields'
 
 const CONDITION_SUGGESTIONS = [
   'otupělá',
@@ -36,12 +37,20 @@ function blankPc(campaign: string): Omit<PlayerCharacter, 'id'> {
   }
 }
 
-export function PartyPanel({ campaignId }: { campaignId: string | null }): React.JSX.Element {
+export function PartyPanel({
+  campaignId,
+  onCampaignImported
+}: {
+  campaignId: string | null
+  onCampaignImported?: (campaignId: string) => void
+}): React.JSX.Element {
   const [pcs, setPcs] = useState<PlayerCharacter[]>([])
   const [snapshot, setSnapshot] = useState<PartySnapshot | null>(null)
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<Omit<PlayerCharacter, 'id'> | null>(null)
   const [editId, setEditId] = useState<number | null>(null)
+  const [backupMessage, setBackupMessage] = useState('')
+  const importInput = useRef<HTMLInputElement>(null)
 
   const reload = (): void => {
     if (!campaignId) return
@@ -79,6 +88,65 @@ export function PartyPanel({ campaignId }: { campaignId: string | null }): React
     reload()
   }
 
+  const exportBackup = async (): Promise<void> => {
+    if (!campaignId) return
+    try {
+      const backup = await window.api.exportPartyBundle(campaignId)
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
+      )
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `dmapp-druzina-${campaignId.replace(/[^a-z0-9._-]/gi, '-') || 'kampaň'}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+      setBackupMessage(`Exportováno ${backup.characters.length} postav.`)
+    } catch (err) {
+      setBackupMessage(`Export selhal: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const importBackup = async (file: File): Promise<void> => {
+    if (!campaignId) return
+    try {
+      const backup: unknown = JSON.parse(await file.text())
+      const result = await window.api.importPartyBundle(campaignId, backup)
+      if (!result.ok) {
+        setBackupMessage(`Import selhal: ${result.error}`)
+        return
+      }
+      setBackupMessage(`Importováno ${result.count} postav.`)
+      reload()
+    } catch (err) {
+      setBackupMessage(`Import selhal: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const exportCampaign = async (): Promise<void> => {
+    if (!campaignId) return
+    try {
+      const result = await window.api.exportCampaignBundle(campaignId)
+      if (result.cancelled) return
+      if (!result.ok) throw new Error('Zálohu se nepodařilo uložit.')
+      const name = result.filePath?.split(/[\\/]/).pop() ?? 'soubor'
+      setBackupMessage(`Kampaň exportována do ${name} (${result.fileCount ?? 0} souborů).`)
+    } catch (err) {
+      setBackupMessage(`Export kampaně selhal: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const importCampaign = async (): Promise<void> => {
+    try {
+      const result = await window.api.importCampaignBundle()
+      if (result.cancelled) return
+      if (!result.ok || !result.campaignId) throw new Error('Zálohu kampaně se nepodařilo importovat.')
+      setBackupMessage(`Importována kampaň „${result.name ?? result.campaignId}“.`)
+      onCampaignImported?.(result.campaignId)
+    } catch (err) {
+      setBackupMessage(`Import kampaně selhal: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   const num = (v: string, fallback: number): number => {
     const n = parseInt(v, 10)
     return Number.isFinite(n) ? n : fallback
@@ -96,10 +164,46 @@ export function PartyPanel({ campaignId }: { campaignId: string | null }): React
       )}
 
       {!adding && (
-        <button className="small-btn" onClick={startAdd}>
-          + Nová postava
-        </button>
+        <div className="party-toolbar">
+          <button className="small-btn" onClick={startAdd}>
+            + Nová postava
+          </button>
+          <button className="small-btn ghost" onClick={() => void exportBackup()}>
+            Export družiny
+          </button>
+          <button className="small-btn ghost" onClick={() => importInput.current?.click()}>
+            Import družiny
+          </button>
+          <button
+            className="small-btn ghost"
+            title="Zahrnuje soubory kampaně a session historii včetně přepisů; limit 100 MB"
+            onClick={() => void exportCampaign()}
+          >
+            Export kampaně
+          </button>
+          <button
+            className="small-btn ghost"
+            title="Import vytvoří novou kampaň; nepřepíše žádná stávající data"
+            onClick={() => void importCampaign()}
+          >
+            Import kampaně
+          </button>
+          <input
+            ref={importInput}
+            className="visually-hidden"
+            type="file"
+            accept="application/json,.json"
+            aria-label="Vybrat zálohu družiny"
+            onChange={(event) => {
+              const input = event.currentTarget
+              const file = input.files?.[0]
+              if (file) void importBackup(file)
+              input.value = ''
+            }}
+          />
+        </div>
       )}
+      {backupMessage && <p className="muted small" role="status">{backupMessage}</p>}
 
       {adding && draft && (
         <div className="pc-form">
@@ -248,11 +352,14 @@ function PcCard({
   const [itemDraft, setItemDraft] = useState('')
   const [itemNote, setItemNote] = useState('')
   const [attuneError, setAttuneError] = useState('')
+  const [customFields, setCustomFields] = useState(() => parsePcCustomFields(pc.dataJson))
+  const [customFieldError, setCustomFieldError] = useState('')
 
   const reloadItems = (): void => {
     window.api.listPcItems(pc.id).then(setItems)
   }
   useEffect(reloadItems, [pc.id])
+  useEffect(() => setCustomFields(parsePcCustomFields(pc.dataJson)), [pc.dataJson])
 
   const conditions = parsePcConditions(pc.conditions)
   const sheetAttacks = parsePcSheetData(pc.dataJson).attacks
@@ -273,6 +380,17 @@ function PcCard({
     if (!name.trim()) return
     await window.api.addPcCondition(pc.id, name.trim())
     setCondDraft('')
+    onChanged()
+  }
+
+  const saveCustomFields = async (): Promise<void> => {
+    const dataJson = withPcCustomFields(pc.dataJson, customFields)
+    if (!dataJson) {
+      setCustomFieldError('Importovaný sheet obsahuje neplatný JSON; data nebyla změněna.')
+      return
+    }
+    await window.api.updatePc(pc.id, { dataJson })
+    setCustomFieldError('')
     onChanged()
   }
 
@@ -363,6 +481,61 @@ function PcCard({
 
           {pc.languages && <div className="muted small">Jazyky: {pc.languages}</div>}
           {pc.notes && <div className="muted small">📝 {pc.notes}</div>}
+          <section className="pc-custom-fields" aria-label={`Vlastní atributy: ${pc.name}`}>
+            <div className="pc-custom-fields-head">
+              <h5 className="pc-items-h">Vlastní atributy</h5>
+              <button
+                type="button"
+                className="small-btn ghost"
+                onClick={() => setCustomFields((fields) => [...fields, { name: '', value: '' }])}
+                disabled={customFields.length >= 40}
+              >
+                + Přidat
+              </button>
+            </div>
+            {customFields.map((field, index) => (
+              <div className="pc-custom-field-row" key={`custom-${index}`}>
+                <input
+                  aria-label={`Název vlastního atributu ${index + 1}`}
+                  placeholder="Atribut"
+                  maxLength={80}
+                  value={field.name}
+                  onChange={(event) =>
+                    setCustomFields((fields) =>
+                      fields.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, name: event.target.value } : item
+                      )
+                    )
+                  }
+                />
+                <input
+                  aria-label={`Hodnota vlastního atributu ${index + 1}`}
+                  placeholder="Hodnota"
+                  maxLength={500}
+                  value={field.value}
+                  onChange={(event) =>
+                    setCustomFields((fields) =>
+                      fields.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, value: event.target.value } : item
+                      )
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="ghost small-btn"
+                  aria-label={`Odebrat atribut ${field.name || index + 1}`}
+                  onClick={() => setCustomFields((fields) => fields.filter((_, itemIndex) => itemIndex !== index))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            {customFieldError && <p className="error small">{customFieldError}</p>}
+            <button type="button" className="small-btn" onClick={() => void saveCustomFields()}>
+              Uložit atributy
+            </button>
+          </section>
           {sheetAttacks.length > 0 && (
             <div className="pc-attacks">
               <h5 className="pc-items-h">Útoky ze sheetu</h5>

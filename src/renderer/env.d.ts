@@ -64,6 +64,8 @@ import type {
   DrTokenPatch
 } from '../shared/dr'
 import type { DiscordWebhookResult } from '../shared/discordWebhook'
+import type { PlayerDisplayRequest, PlayerDisplaySnapshot } from '../shared/playerDisplay'
+import type { PartyBackup } from '../shared/partyBackup'
 
 type FileResult = { ok: true; content: string } | { ok: false; error: string }
 
@@ -82,6 +84,10 @@ type RendererSettings = AppSettings & {
 }
 
 export interface DmApi extends CopilotApi {
+  openPlayerDisplay(): Promise<boolean>
+  publishPlayerDisplay(request: PlayerDisplayRequest): Promise<boolean>
+  curtainPlayerDisplay(): Promise<boolean>
+  togglePlayerDisplayFullscreen(): Promise<boolean>
   listCampaigns(): Promise<Campaign[]>
   getSettings(): Promise<RendererSettings>
   saveSettings(s: SettingsSavePayload): Promise<boolean>
@@ -205,6 +211,24 @@ export interface DmApi extends CopilotApi {
     data?: unknown
   ): Promise<{ ok: true; id: number } | { ok: false; error: string }>
   listPcs(campaign: string): Promise<PlayerCharacter[]>
+  exportPartyBundle(campaign: string): Promise<PartyBackup>
+  importPartyBundle(
+    campaign: string,
+    backup: unknown
+  ): Promise<{ ok: true; count: number } | { ok: false; error: string }>
+  exportCampaignBundle(campaign: string): Promise<{
+    ok: boolean
+    cancelled?: boolean
+    filePath?: string
+    fileCount?: number
+  }>
+  importCampaignBundle(): Promise<{
+    ok: boolean
+    cancelled?: boolean
+    campaignId?: string
+    name?: string
+    fileCount?: number
+  }>
   addPc(p: Omit<PlayerCharacter, 'id'>): Promise<{ ok: true; id: number } | { ok: false; error: string }>
   updatePc(id: number, fields: Partial<Omit<PlayerCharacter, 'id' | 'campaign'>>): Promise<boolean>
   deletePc(id: number): Promise<boolean>
@@ -298,8 +322,14 @@ assistantContinuous(): Promise<ContinuousState>
   onAssistantContinuous(cb: (state: ContinuousState) => void): () => void
 }
 
+interface PlayerScreenApi {
+  getSnapshot(): Promise<PlayerDisplaySnapshot>
+  onSnapshot(callback: (snapshot: PlayerDisplaySnapshot) => void): () => void
+}
+
 declare global {
   interface Window {
     api: DmApi
+    playerScreen: PlayerScreenApi
   }
 }

@@ -13,6 +13,7 @@ import { SettingsModal } from './components/SettingsModal'
 import { CommandPalette, type PaletteEntry } from './components/CommandPalette'
 import { ShortcutsHelp } from './components/ShortcutsHelp'
 import type { RollEntry } from './components/DicePanel'
+import type { PlayerDisplayRequest } from '../../shared/playerDisplay'
 
 let rollId = 0
 
@@ -132,6 +133,20 @@ export default function App(): React.JSX.Element {
   const refreshSettings = useCallback(() => {
     window.api.getSettings().then((s) => setLlmReady(!!s.llm.apiKeySet))
   }, [])
+  const refreshCampaigns = useCallback(async (selectId?: string) => {
+    setCampaigns(await window.api.listCampaigns())
+    if (selectId) {
+      if (dirty && !confirm('Neuložené změny se zahodí. Pokračovat na importovanou kampaň?')) return
+      setCampaignId(selectId)
+      setFile(null)
+      setContent('')
+      setMeta(null)
+      setEditing(false)
+      setDirty(false)
+      setView('doc')
+      setRightTab('session')
+    }
+  }, [dirty])
 
   useEffect(() => {
     window.api.listCampaigns().then(setCampaigns)
@@ -310,6 +325,36 @@ export default function App(): React.JSX.Element {
     setRolls((r) => [entry, ...r].slice(0, 100))
     window.api.logRoll({ expression, total, detail, label })
   }, [])
+
+  const publishPlayerScreen = useCallback(async (request: PlayerDisplayRequest): Promise<void> => {
+    try {
+      await window.api.publishPlayerDisplay(request)
+    } catch (err) {
+      alert(`Zobrazení pro hráče selhalo: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }, [])
+
+  const showImageOnPlayer = useCallback(
+    (campId: string, imageRel: string, title: string): void => {
+      void publishPlayerScreen({
+        campaignId: campId,
+        imageRel,
+        title,
+        showParty: false
+      })
+    },
+    [publishPlayerScreen]
+  )
+
+  const showCurrentFileOnPlayer = useCallback((): void => {
+    if (!campaignId) return
+    void publishPlayerScreen({
+      campaignId,
+      title: file?.name ?? 'DMApp',
+      ...(file?.kind === 'image' ? { imageRel: file.rel } : {}),
+      showParty: false
+    })
+  }, [campaignId, file, publishPlayerScreen])
 
   const quickRoll = useCallback((): void => {
     const result = rollDice('1d20')
@@ -627,6 +672,35 @@ export default function App(): React.JSX.Element {
               <span>Hledat / akce</span>
               <kbd>Ctrl+K</kbd>
             </button>
+            {campaignId && (
+              <div className="toolbar-group player-display-actions" aria-label="Obrazovka pro hráče">
+                <button
+                  type="button"
+                  className="toolbar-primary"
+                  onClick={showCurrentFileOnPlayer}
+                  title="Zobrazí jen název právě otevřené položky; obsah dokumentu zůstane soukromý"
+                >
+                  Zobrazit hráčům
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void window.api.curtainPlayerDisplay()}
+                  title="Okamžitě zatáhnout hráčskou obrazovku"
+                >
+                  Zatáhnout
+                </button>
+                <button
+                  type="button"
+                  className="ghost icon-button"
+                  onClick={() => void window.api.togglePlayerDisplayFullscreen()}
+                  title="Přepnout fullscreen hráčské obrazovky"
+                  aria-label="Přepnout fullscreen hráčské obrazovky"
+                >
+                  ⛶
+                </button>
+              </div>
+            )}
             {file?.kind === 'markdown' && !editing && (
               <button type="button" className="toolbar-primary" onClick={() => setEditing(true)}>Upravit</button>
             )}
@@ -701,7 +775,11 @@ export default function App(): React.JSX.Element {
         </div>
         <div className="doc-scroll">
           {view === 'gallery' && campaignId && (
-            <Gallery campaignId={campaignId} onOpenFile={openFile} />
+            <Gallery
+              campaignId={campaignId}
+              onOpenFile={openFile}
+              onShowPlayer={showImageOnPlayer}
+            />
           )}
           {view === 'doc' && !file && (
             <div className="empty-state">
@@ -792,6 +870,12 @@ export default function App(): React.JSX.Element {
         onTabChange={setRightTab}
         focusEntity={focusEntity}
         onEntitiesChanged={reloadEntities}
+        onCampaignImported={(id) => void refreshCampaigns(id)}
+        onShowPlayer={(title, showParty) => {
+          if (!campaignId) return
+          void publishPlayerScreen({ campaignId, title, showParty })
+        }}
+        onCurtainPlayer={() => void window.api.curtainPlayerDisplay()}
       />
       {aiApprovals.length > 0 && (
         <div className="modal-backdrop ai-approval-backdrop">

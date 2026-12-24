@@ -7,6 +7,7 @@ interface Props {
   campaignId: string
   /** open a file; optional anchor scrolls to a heading inside markdown docs */
   onOpenFile: (campId: string, rel: string, anchor?: string) => void
+  onShowPlayer: (campId: string, rel: string, title: string) => void
 }
 
 function fmtSize(bytes: number): string {
@@ -15,7 +16,7 @@ function fmtSize(bytes: number): string {
   return `${bytes} B`
 }
 
-export function Gallery({ campaignId, onOpenFile }: Props): React.JSX.Element {
+export function Gallery({ campaignId, onOpenFile, onShowPlayer }: Props): React.JSX.Element {
   const [scan, setScan] = useState<GalleryScan | null>(null)
   const [filter, setFilter] = useState<string>('all')
   const [sel, setSel] = useState<GalleryImage | null>(null)
@@ -104,6 +105,18 @@ export function Gallery({ campaignId, onOpenFile }: Props): React.JSX.Element {
               )}
             </div>
             <div className="gallery-card-actions">
+              {!img.name.toLowerCase().endsWith('.svg') && (
+                <button
+                  className="small-btn"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onShowPlayer(campaignId, img.rel, img.name)
+                  }}
+                  title="Zobrazit tento obrázek na oddělené obrazovce pro hráče"
+                >
+                  Zobrazit hráčům
+                </button>
+              )}
               <button
                 className="ghost small-btn"
                 onClick={(e) => {

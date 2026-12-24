@@ -64,10 +64,13 @@ interface Props {
   onOpenFile: (campId: string, rel: string, anchor?: string) => void
   activeTab: RightTab
   onTabChange: (tab: RightTab) => void
+  onShowPlayer: (title: string, showParty: boolean) => void
+  onCurtainPlayer: () => void
   /** entity to focus in the entity tab (klik na highlight), s timestamp pro re-focus */
   focusEntity?: { id: number; ts: number } | null
   /** entities changed in the panel → App reloads highlight data */
   onEntitiesChanged?: () => void
+  onCampaignImported?: (campaignId: string) => void
 }
 
 export function RightPanel(props: Props): React.JSX.Element {
@@ -181,6 +184,8 @@ export function RightPanel(props: Props): React.JSX.Element {
             docContent={props.docContent}
             llmReady={props.llmReady}
             onOpenSettings={props.onOpenSettings}
+            onShowPlayer={props.onShowPlayer}
+            onCurtainPlayer={props.onCurtainPlayer}
           />
         )}
         {tab === 'combat' && (
@@ -219,7 +224,9 @@ export function RightPanel(props: Props): React.JSX.Element {
             onOpenFile={props.onOpenFile}
           />
         )}
-        {tab === 'party' && <PartyPanel campaignId={props.campaignId} />}
+        {tab === 'party' && (
+          <PartyPanel campaignId={props.campaignId} onCampaignImported={props.onCampaignImported} />
+        )}
         {tab === 'entity' && (
           <EntityPanel
             campaignId={props.campaignId}

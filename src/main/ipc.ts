@@ -1,7 +1,20 @@
-import { ipcMain, BrowserWindow, shell } from 'electron'
-import { readFileSync, writeFileSync, watch, existsSync } from 'fs'
+import { ipcMain, BrowserWindow, shell, dialog } from 'electron'
+import { readFileSync, writeFileSync, watch, existsSync, mkdirSync, rmSync, statSync } from 'fs'
 import type { FSWatcher } from 'fs'
-import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery } from './campaigns'
+import { dirname, isAbsolute, relative, resolve } from 'path'
+import { randomUUID } from 'crypto'
+import { listCampaigns, resolveInWorkspace, scanAudio, scanGallery, scanCampaignArchiveFiles } from './campaigns'
+import { createPartyBackup, parsePartyBackup } from '../shared/partyBackup'
+import { CAMPAIGN_BACKUP_FORMAT, CAMPAIGN_BACKUP_VERSION, parseCampaignBackup } from '../shared/campaignBackup'
+import { parsePlayerDisplayRequest, projectPartyForPlayers } from '../shared/playerDisplay'
+import {
+  curtainPlayerDisplay,
+  getPlayerDisplaySnapshot,
+  getPlayerDisplayWindow,
+  openPlayerDisplayWindow,
+  publishPlayerDisplaySnapshot,
+  togglePlayerDisplayFullscreen
+} from './playerDisplayWindow'
 import { entityMentions, refreshLoreIndex, searchLoreFts } from './loreIndex'
 import { refreshRulesIndex, searchRulesReference, resolveBuiltinRulesReference } from './rulesIndex'
 import { removeSectionFromText } from './sections'
@@ -74,6 +87,9 @@ import {
   healPc,
   listPcItems,
   listPcs,
+  importPartyBackup,
+  exportCampaignDatabase,
+  importCampaignDatabase,
   removePcCondition,
   setPcItemAttuned,
   updatePc,
@@ -168,6 +184,163 @@ function isNpcName(name: string): boolean {
 
 export function registerIpc(getWindow: () => BrowserWindow | null, ensureWindow?: () => BrowserWindow): void {
   ipcMain.handle('campaigns:list', () => listCampaigns())
+
+  const requireMainWindow = (senderId: number): void => {
+    const mainWindow = getWindow()
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.id !== senderId) {
+      throw new Error('Tuto akci může spustit pouze hlavní okno DMApp.')
+    }
+  }
+
+  ipcMain.handle('player-display:open', (event) => {
+    requireMainWindow(event.sender.id)
+    openPlayerDisplayWindow()
+    return true
+  })
+  ipcMain.handle('player-display:publish', (event, input: unknown) => {
+    requireMainWindow(event.sender.id)
+    const parsed = parsePlayerDisplayRequest(input)
+    if (!parsed.ok) throw new Error(parsed.error)
+    const campaign = listCampaigns().find((candidate) => candidate.id === parsed.request.campaignId)
+    if (!campaign) throw new Error('Vybraná kampaň už není dostupná.')
+
+    let imagePath: string | null = null
+    if (parsed.request.imageRel) {
+      const image = scanGallery(parsed.request.campaignId).images.find(
+        (candidate) => candidate.rel === parsed.request.imageRel
+      )
+      if (!image || !/\.(?:png|jpe?g|gif|webp)$/i.test(image.rel)) {
+        throw new Error('Vybraný soubor není podporovaný obrázek kampaně.')
+      }
+      imagePath = resolveInWorkspace(image.rel)
+      if (!imagePath) throw new Error('Obrázek už není dostupný v pracovním prostoru.')
+    }
+
+    const characters = parsed.request.showParty
+      ? projectPartyForPlayers(listPcs(parsed.request.campaignId))
+      : []
+    publishPlayerDisplaySnapshot({
+      visible: true,
+      title: parsed.request.title,
+      imagePath,
+      characters
+    })
+    openPlayerDisplayWindow()
+    return true
+  })
+
+  ipcMain.handle('campaign:exportBundle', async (event, campaignId: string) => {
+    requireMainWindow(event.sender.id)
+    const campaign = listCampaigns().find((candidate) => candidate.id === campaignId)
+    if (!campaign) throw new Error('Vybraná kampaň už není dostupná.')
+    const mainWindow = getWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Hlavní okno DMApp není dostupné.')
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportovat zálohu kampaně',
+      defaultPath: `dmapp-kampan-${campaignId.replace(/[^a-z0-9._-]/gi, '-')}.json`,
+      filters: [{ name: 'Záloha DMApp', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePath) return { ok: false, cancelled: true }
+
+    const files = scanCampaignArchiveFiles(campaignId)
+    if (files.length > 5000) throw new Error('Záloha kampaně obsahuje více než 5 000 souborů.')
+    let totalSize = 0
+    const archivedFiles = files.map((file) => {
+      totalSize += file.size
+      if (totalSize > 100 * 1024 * 1024) {
+        throw new Error('Záloha kampaně přesahuje limit 100 MB.')
+      }
+      const path = campaignId === '.' ? file.rel : file.rel.slice(campaignId.length + 1)
+      return { path, contentBase64: readFileSync(file.abs).toString('base64') }
+    })
+    const backup = {
+      format: CAMPAIGN_BACKUP_FORMAT,
+      version: CAMPAIGN_BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      campaign: { id: campaign.id, name: campaign.name },
+      files: archivedFiles,
+      data: exportCampaignDatabase(campaignId)
+    }
+    const validated = parseCampaignBackup(backup)
+    if (!validated.ok) throw new Error(validated.error ?? 'Zálohu kampaně nelze bezpečně vytvořit.')
+    const serialized = JSON.stringify(backup)
+    if (Buffer.byteLength(serialized, 'utf-8') > 200 * 1024 * 1024) {
+      throw new Error('Záloha kampaně přesahuje limit 200 MB.')
+    }
+    writeFileSync(result.filePath, serialized, { encoding: 'utf-8' })
+    return { ok: true, filePath: result.filePath, fileCount: files.length }
+  })
+
+  ipcMain.handle('campaign:importBundle', async (event) => {
+    requireMainWindow(event.sender.id)
+    const mainWindow = getWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Hlavní okno DMApp není dostupné.')
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importovat zálohu kampaně',
+      properties: ['openFile'],
+      filters: [{ name: 'Záloha DMApp', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePaths[0]) return { ok: false, cancelled: true }
+    const inputPath = result.filePaths[0]
+    if (statSync(inputPath).size > 200 * 1024 * 1024) {
+      throw new Error('Soubor zálohy přesahuje bezpečný limit 200 MB.')
+    }
+    const raw: unknown = JSON.parse(readFileSync(inputPath, 'utf-8'))
+    const parsed = parseCampaignBackup(raw)
+    if (!parsed.ok || !parsed.backup) throw new Error(parsed.error ?? 'Neplatná záloha kampaně.')
+    const backup = parsed.backup
+    const root = resolve(getSettings().workspaceRoot)
+    if (!existsSync(root)) throw new Error('Kořen pracovního prostoru není dostupný.')
+
+    const slug =
+      backup.campaign.name
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32) || 'kampan'
+    const campaignId = `import-${slug}-${randomUUID().slice(0, 8)}`
+    const campaignDir = resolve(root, campaignId)
+    const rootRelative = relative(root, campaignDir)
+    if (!rootRelative || rootRelative.startsWith('..') || existsSync(campaignDir)) {
+      throw new Error('Nelze bezpečně vytvořit složku importované kampaně.')
+    }
+
+    mkdirSync(campaignDir)
+    try {
+      for (const file of backup.files) {
+        const target = resolve(campaignDir, ...file.path.split('/'))
+        const fileRelative = relative(campaignDir, target)
+        if (!fileRelative || fileRelative.startsWith('..') || isAbsolute(fileRelative)) {
+          throw new Error('Záloha obsahuje cestu mimo složku kampaně.')
+        }
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, Buffer.from(file.contentBase64, 'base64'), { flag: 'wx' })
+      }
+      importCampaignDatabase(campaignId, backup.campaign.id, backup.data)
+    } catch (error) {
+      rmSync(campaignDir, { recursive: true, force: true })
+      throw error
+    }
+    return { ok: true, campaignId, name: backup.campaign.name, fileCount: backup.files.length }
+  })
+  ipcMain.handle('player-display:curtain', (event) => {
+    requireMainWindow(event.sender.id)
+    curtainPlayerDisplay()
+    return true
+  })
+  ipcMain.handle('player-display:fullscreen', (event) => {
+    requireMainWindow(event.sender.id)
+    return togglePlayerDisplayFullscreen()
+  })
+  ipcMain.handle('player-display:getSnapshot', (event) => {
+    const playerWindow = getPlayerDisplayWindow()
+    if (!playerWindow || playerWindow.isDestroyed() || playerWindow.webContents.id !== event.sender.id) {
+      throw new Error('Snapshot hráčské obrazovky je dostupný pouze v jejím vlastním okně.')
+    }
+    return getPlayerDisplaySnapshot()
+  })
 
   ipcMain.handle('settings:get', () => maskSettingsForRenderer(getSettings()))
 
@@ -376,8 +549,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, ensureWindow?
   // --- entities (npc/place/faction/artifact) + aliasy + backlinky ---
   ipcMain.handle('entity:list', (_e, campaign: string) => listEntities(campaign))
   ipcMain.handle('entity:upsert', (_e, e: Omit<DbEntity, 'id'>) => {
-    if (!e.name.trim()) return false
-    upsertEntity({ ...e, name: e.name.trim() })
+    const customType = typeof e.custom_type === 'string' ? e.custom_type.trim() : ''
+    if (!e.name.trim() || (e.type === 'custom' && !customType)) return false
+    upsertEntity({
+      ...e,
+      name: e.name.trim(),
+      custom_type: e.type === 'custom' ? customType : ''
+    })
     // npc-type entities mirror into the npc table, so NpcPanel/relace je vidí
     if (e.type === 'npc' && isNpcName(e.name.trim())) {
       upsertNpc({
@@ -586,6 +764,33 @@ export function registerIpc(getWindow: () => BrowserWindow | null, ensureWindow?
 
   // --- party / PCs ---
   ipcMain.handle('party:list', (_e, campaign: string) => listPcs(campaign))
+  ipcMain.handle('party:exportBundle', (_e, campaign: string) => {
+    if (!listCampaigns().some((candidate) => candidate.id === campaign)) {
+      throw new Error('Vybraná kampaň už není dostupná.')
+    }
+    const characters = listPcs(campaign)
+    const itemsByCharacter = new Map(
+      characters.map((character) => [character.id, listPcItems(character.id)])
+    )
+    return createPartyBackup(characters, itemsByCharacter)
+  })
+  ipcMain.handle('party:importBundle', (_e, campaign: string, input: unknown) => {
+    if (!listCampaigns().some((candidate) => candidate.id === campaign)) {
+      return { ok: false, error: 'Vybraná kampaň už není dostupná.' }
+    }
+    const parsed = parsePartyBackup(input)
+    if (!parsed.ok || !parsed.backup) return { ok: false, error: parsed.error }
+    try {
+      return { ok: true, count: importPartyBackup(campaign, parsed.backup) }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error
+          ? `Import byl vrácen bez změn: ${err.message}`
+          : 'Import byl vrácen bez změn.'
+      }
+    }
+  })
   ipcMain.handle('party:add', (_e, p: Omit<PlayerCharacter, 'id'>) => {
     try {
       return { ok: true, id: addPc(p) }

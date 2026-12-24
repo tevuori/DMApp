@@ -31,6 +31,7 @@ describe('mentionNames', () => {
       role: '',
       status: '',
       notes: '',
+      custom_type: '',
       aliases: ['Mirek', 'kapitán']
     },
     {
@@ -41,6 +42,7 @@ describe('mentionNames', () => {
       role: '',
       status: '',
       notes: '',
+      custom_type: '',
       aliases: []
     }
   ]
