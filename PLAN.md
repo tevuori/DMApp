@@ -150,6 +150,28 @@ data (NPC, kanon, assety) žijí v SQLite v `~/.config/dmapp/`.
   (Ctrl+Shift+K hod, +N další scéna, +J poznámka, +P read-aloud,
   +S spoilery) a F1/Ctrl+/ help overlay
 
+- ~~hráčská obrazovka (player-facing screen)~~ ✅ 📺 v toolbaru: druhé
+  spoiler-free okno (F11 fullscreen, Esc) pro projekci na TV/2. display;
+  projekce obrázků z Galerie (📺 na kartě), pořadí iniciativy z battle
+  mode (📺 v topbaru — jen jména/pořadí, bez HP/AC/poznámek) a volného
+  textu z popoveru; stav se drží v main a nově otevřené okno ho nabere
+- ~~timekeeper + počasí~~ ✅ ⏳ karta v session panelu: herní čas
+  (den/HH:MM + nepovinný label epochy) v `campaign_clock` SQLite,
+  posuny +10min/+1h/+8h/+den ±vlastní — zapisují se jako `time_advance`
+  event do live session logu; deterministické počasí (`shared/weather.ts`,
+  seed = kampaň+den → stejný den vždy stejné počasí) s ikonou/teplotou
+- ~~generátory (NPC/obchod)~~ ✅ 🎲 v NPC panelu — LLM generuje
+  jméno/roli/poznámky (JSON contract), rovnou persist do DB s validací
+  jména; 🏪 generátor obchodu v Loot panelu — markdown tabulka zboží
+  s cenami dle typu krámku + 📋 kopírovat
+- ~~layouty pravého panelu~~ ✅ drag&drop přeskládání tabů ve skupině
+  + persist per kampaň v nové generické `app_kv` SQLite tabulce;
+  pojmenované layouty (šířka + aktivní tab + pořadí) uložit/aplikovat/
+  smazat, 💾 layout řádek v navigaci panelu
+- ~~sticky notes~~ ✅ 🗒 nálepky nad dokumentem (4 barvy, Ctrl+Shift+L
+  nová, Enter přidá, ✕ smaže); per dokument + kampaň-wide (☰ ikona,
+  viditelné ve všech dokumentech kampaně); persist v `sticky_note` SQLite
+
 ## Poznámky k LLM
 
 - opencode free chat modely vrací HTTP 403 mimo OpenCode klienta — pro appku

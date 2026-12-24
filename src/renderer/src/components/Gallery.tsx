@@ -106,6 +106,16 @@ export function Gallery({ campaignId, onOpenFile }: Props): React.JSX.Element {
             <div className="gallery-card-actions">
               <button
                 className="ghost small-btn"
+                title="Projektovat na hráčskou obrazovku"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void window.api.playerShow({ kind: 'image', url: dfileUrl(img.abs), title: img.name })
+                }}
+              >
+                📺
+              </button>
+              <button
+                className="ghost small-btn"
                 onClick={(e) => {
                   e.stopPropagation()
                   onOpenFile(campaignId, img.rel)

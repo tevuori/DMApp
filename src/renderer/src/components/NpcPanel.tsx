@@ -30,6 +30,57 @@ export function NpcPanel({ campaignId, docMeta, onOpenFile }: Props): React.JSX.
   const [relations, setRelations] = useState<NpcRelation[]>([])
   const [selId, setSelId] = useState<number | null>(null)
   const [showGraph, setShowGraph] = useState(false)
+  const [genOpen, setGenOpen] = useState(false)
+  const [genHint, setGenHint] = useState('')
+  const [genBusy, setGenBusy] = useState(false)
+  const [genErr, setGenErr] = useState('')
+
+  const generateNpc = async (): Promise<void> => {
+    if (!campaignId || genBusy) return
+    setGenBusy(true)
+    setGenErr('')
+    try {
+      const res = await window.api.llmChat([
+        {
+          role: 'system',
+          content:
+            'Jsi generátor NPC pro českou D&D kampaň. Odpovídej POUZE JSON objektem ' +
+            '{"name":"…","role":"…","notes":"…"}. name = 1–3 slova, každé s velkým ' +
+            'počátečním písmenem (vlastní jméno). role = krátké označení (např. ' +
+            '"hostinský", "kapitán stráží"). notes = 1–2 věty: výrazný rys, tajemství ' +
+            'a jak mluví.'
+        },
+        {
+          role: 'user',
+          content: `Vytvoř jedno NPC pro kampaň "${campaignId}".${genHint.trim() ? ` Požadavek DM: ${genHint.trim()}` : ''}`
+        }
+      ])
+      if (!res.ok) {
+        setGenErr(res.error ?? 'LLM požadavek selhal.')
+        return
+      }
+      const m = res.content.match(/\{[\s\S]*\}/)
+      const parsed = m ? (JSON.parse(m[0]) as { name?: string; role?: string; notes?: string }) : null
+      if (!parsed?.name?.trim()) {
+        setGenErr('Nepodařilo se přečíst odpověď modelu.')
+        return
+      }
+      const ok = await window.api.upsertNpc({
+        campaign: campaignId,
+        name: parsed.name.trim(),
+        role: String(parsed.role ?? ''),
+        status: 'alive',
+        canon: 0,
+        notes: String(parsed.notes ?? '')
+      })
+      if (!ok) setGenErr(`"${parsed.name}" nevypadá jako platné jméno NPC — zkus jiné.`)
+      reload()
+    } catch (e) {
+      setGenErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setGenBusy(false)
+    }
+  }
 
   const reload = (): void => {
     if (!campaignId) return
@@ -88,7 +139,28 @@ export function NpcPanel({ campaignId, docMeta, onOpenFile }: Props): React.JSX.
         <button className="ghost small-btn" onClick={() => setShowGraph(!showGraph)}>
           {showGraph ? '▾' : '▸'} Graf relací
         </button>
+        <button
+          className="ghost small-btn"
+          title="LLM generátor NPC (jméno, role, rys, tajemství)"
+          onClick={() => setGenOpen((v) => !v)}
+        >
+          🎲 Generovat
+        </button>
       </div>
+      {genOpen && (
+        <div className="npc-gen">
+          <input
+            placeholder="nepovinné: vibe / profese / rasa…"
+            value={genHint}
+            onChange={(e) => setGenHint(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void generateNpc()}
+          />
+          <button className="small-btn" disabled={genBusy} onClick={() => void generateNpc()}>
+            {genBusy ? '…' : 'Generovat'}
+          </button>
+          {genErr && <p className="error small">⚠ {genErr}</p>}
+        </div>
+      )}
       {showGraph && (
         <RelGraph npcs={stored} relations={relations} onSelect={setSelId} />
       )}

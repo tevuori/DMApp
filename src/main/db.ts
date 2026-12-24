@@ -28,6 +28,8 @@ import type {
   SessionEventKind,
   SessionRun,
   SessionUiState,
+  CampaignClock,
+  StickyNote,
   AssistantHint, AssistantHintStatus, TranscriptSegment
 } from '../shared/types'
 import { canAttune, clampHp, computePartySnapshot, parsePcConditions } from '../shared/partyMath'
@@ -211,7 +213,8 @@ export function getDb(): Database.Database {
         'pc_condition',
         'combat_start',
         'combat_end',
-        'combat_event'
+        'combat_event',
+        'time_advance'
       )),
       text TEXT NOT NULL,
       data TEXT DEFAULT '{}',
@@ -426,6 +429,24 @@ export function getDb(): Database.Database {
       ts TEXT DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS canon_event_fact_idx ON canon_event(fact_id, id);
+    CREATE TABLE IF NOT EXISTS app_kv (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS campaign_clock (
+      campaign TEXT PRIMARY KEY,
+      minutes INTEGER NOT NULL DEFAULT 0,
+      epoch_label TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS sticky_note (
+      id INTEGER PRIMARY KEY,
+      campaign TEXT NOT NULL,
+      file_rel TEXT NOT NULL DEFAULT '',
+      text TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT 'yellow',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS sticky_note_lookup ON sticky_note(campaign, file_rel);
   `)
   // incremental migrations — added after the first release
   const cols = getDbCols(db, 'canon_fact')
@@ -650,7 +671,7 @@ function migrateSessionEventKinds(database: Database.Database): void {
   const row = database
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'session_event'")
     .get() as { sql?: string } | undefined
-  if (!row?.sql || row.sql.includes("'combat_start'")) return
+  if (!row?.sql || row.sql.includes("'time_advance'")) return
 
   rebuildTable(database, [
     `CREATE TABLE session_event_new (
@@ -669,7 +690,8 @@ function migrateSessionEventKinds(database: Database.Database): void {
         'pc_condition',
         'combat_start',
         'combat_end',
-        'combat_event'
+        'combat_event',
+        'time_advance'
       )),
       text TEXT NOT NULL,
       data TEXT DEFAULT '{}',
@@ -847,7 +869,8 @@ const SESSION_EVENT_KINDS = new Set<SessionEventKind>([
   'pc_condition',
   'combat_start',
   'combat_end',
-  'combat_event'
+  'combat_event',
+  'time_advance'
 ])
 
 const LOOT_STATUS_CS: Record<LootItem['status'], string> = {
@@ -2499,4 +2522,83 @@ export function saveParty(campaign: string, members: { name: string; level: numb
     )
     for (const m of clean) upsert.run(campaign, m.name, m.level)
   })()
+}
+
+// ---- generic key-value store (layouty, UI preference per kampaň/app) ----
+
+export function kvGet(key: string): string | null {
+  const row = getDb().prepare('SELECT value FROM app_kv WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined
+  return row?.value ?? null
+}
+
+export function kvSet(key: string, value: string): void {
+  getDb()
+    .prepare('INSERT INTO app_kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, value)
+}
+
+// ---- campaign clock (timekeeper) ----
+
+export function getCampaignClock(campaign: string): CampaignClock {
+  const row = getDb()
+    .prepare('SELECT campaign, minutes, epoch_label AS epochLabel FROM campaign_clock WHERE campaign = ?')
+    .get(campaign) as CampaignClock | undefined
+  return row ?? { campaign, minutes: 0, epochLabel: '' }
+}
+
+export function setCampaignClock(campaign: string, minutes: number, epochLabel?: string): CampaignClock {
+  const cur = getCampaignClock(campaign)
+  const next: CampaignClock = {
+    campaign,
+    minutes: Math.max(0, Math.round(minutes)),
+    epochLabel: epochLabel ?? cur.epochLabel
+  }
+  getDb()
+    .prepare(
+      `INSERT INTO campaign_clock (campaign, minutes, epoch_label) VALUES (?, ?, ?)
+       ON CONFLICT(campaign) DO UPDATE SET minutes = excluded.minutes, epoch_label = excluded.epoch_label`
+    )
+    .run(campaign, next.minutes, next.epochLabel)
+  return next
+}
+
+// ---- sticky notes ----
+
+export function listStickyNotes(campaign: string, fileRel: string): StickyNote[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT id, campaign, file_rel AS fileRel, text, color, created_at AS createdAt
+       FROM sticky_note WHERE campaign = ? AND file_rel IN ('', ?) ORDER BY id`
+    )
+    .all(campaign, fileRel) as StickyNote[]
+  return rows
+}
+
+export function addStickyNote(campaign: string, fileRel: string, text: string, color: string): number {
+  const res = getDb()
+    .prepare('INSERT INTO sticky_note (campaign, file_rel, text, color) VALUES (?, ?, ?, ?)')
+    .run(campaign, fileRel, text.trim(), color)
+  return Number(res.lastInsertRowid)
+}
+
+export function updateStickyNote(id: number, fields: { text?: string; color?: string }): boolean {
+  const sets: string[] = []
+  const args: unknown[] = []
+  if (fields.text !== undefined) {
+    sets.push('text = ?')
+    args.push(fields.text)
+  }
+  if (fields.color !== undefined) {
+    sets.push('color = ?')
+    args.push(fields.color)
+  }
+  if (!sets.length) return false
+  args.push(id)
+  return getDb().prepare(`UPDATE sticky_note SET ${sets.join(', ')} WHERE id = ?`).run(...args).changes > 0
+}
+
+export function deleteStickyNote(id: number): boolean {
+  return getDb().prepare('DELETE FROM sticky_note WHERE id = ?').run(id).changes > 0
 }

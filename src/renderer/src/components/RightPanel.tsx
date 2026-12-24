@@ -75,6 +75,104 @@ export function RightPanel(props: Props): React.JSX.Element {
   const [assistantUnread, setAssistantUnread] = useState(0)
   const activeTabRef = useRef(tab)
   const [panelWidth, setPanelWidth] = useState(() => Number(localStorage.getItem('dmapp.rightPanelWidth')) || 348)
+  const [tabOrders, setTabOrders] = useState<Partial<Record<TabGroupId, RightTab[]>>>({})
+  const [layoutNames, setLayoutNames] = useState<string[]>([])
+  const dragTab = useRef<RightTab | null>(null)
+
+  // tab order + layouts persist per campaign in the app_kv table (SQLite) —
+  // the panel is central enough that losing the arrangement on restart annoyed
+  const kvPrefix = props.campaignId ?? '_'
+
+  useEffect(() => {
+    let cancelled = false
+    void window.api.kvGet(`rp:order:${kvPrefix}`).then((raw) => {
+      if (cancelled || !raw) return
+      try {
+        const parsed = JSON.parse(raw) as Partial<Record<TabGroupId, RightTab[]>>
+        // drop unknown/removed tabs and re-append ones missing from the stored order
+        const fixed: Partial<Record<TabGroupId, RightTab[]>> = {}
+        for (const group of TAB_GROUPS) {
+          const storedOrder = (parsed[group.id] ?? []).filter((t) => group.tabs.includes(t))
+          const missing = group.tabs.filter((t) => !storedOrder.includes(t))
+          fixed[group.id] = [...storedOrder, ...missing]
+        }
+        setTabOrders(fixed)
+      } catch {
+        /* corrupted value — default order */
+      }
+    })
+    void window.api.kvGet(`rp:layouts:${kvPrefix}`).then((raw) => {
+      if (cancelled || !raw) return
+      try {
+        const names = JSON.parse(raw) as string[]
+        if (Array.isArray(names)) setLayoutNames(names.filter((n) => typeof n === 'string'))
+      } catch {
+        /* ignore */
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [kvPrefix])
+
+  const persistOrder = (orders: Partial<Record<TabGroupId, RightTab[]>>): void => {
+    setTabOrders(orders)
+    void window.api.kvSet(`rp:order:${kvPrefix}`, JSON.stringify(orders))
+  }
+
+  const groups = TAB_GROUPS.map((group) => ({ ...group, tabs: tabOrders[group.id] ?? group.tabs }))
+
+  const onTabDrop = (target: RightTab): void => {
+    const dragged = dragTab.current
+    dragTab.current = null
+    if (!dragged || dragged === target) return
+    const group = TAB_GROUPS.find((g) => g.tabs.includes(target))
+    if (!group || !group.tabs.includes(dragged)) return
+    const current = tabOrders[group.id] ?? group.tabs
+    const next = current.filter((t) => t !== dragged)
+    next.splice(next.indexOf(target) + 1, 0, dragged)
+    persistOrder({ ...tabOrders, [group.id]: next })
+  }
+
+  const saveLayout = (): void => {
+    const name = prompt('Název layoutu (např. Prep, Session):')?.trim()
+    if (!name) return
+    void window.api.kvSet(
+      `rp:layout:${kvPrefix}:${name}`,
+      JSON.stringify({ width: panelWidth, tab, orders: tabOrders })
+    )
+    const next = [...new Set([...layoutNames, name])]
+    setLayoutNames(next)
+    void window.api.kvSet(`rp:layouts:${kvPrefix}`, JSON.stringify(next))
+  }
+
+  const applyLayout = (name: string): void => {
+    void window.api.kvGet(`rp:layout:${kvPrefix}:${name}`).then((raw) => {
+      if (!raw) return
+      try {
+        const layout = JSON.parse(raw) as {
+          width?: number
+          tab?: RightTab
+          orders?: Partial<Record<TabGroupId, RightTab[]>>
+        }
+        if (layout.width) {
+          setPanelWidth(layout.width)
+          localStorage.setItem('dmapp.rightPanelWidth', String(layout.width))
+        }
+        if (layout.orders) persistOrder(layout.orders)
+        if (layout.tab) props.onTabChange(layout.tab)
+      } catch {
+        /* ignore */
+      }
+    })
+  }
+
+  const deleteLayout = (name: string): void => {
+    void window.api.kvSet(`rp:layout:${kvPrefix}:${name}`, '')
+    const next = layoutNames.filter((n) => n !== name)
+    setLayoutNames(next)
+    void window.api.kvSet(`rp:layouts:${kvPrefix}`, JSON.stringify(next))
+  }
 
   useEffect(() => {
     activeTabRef.current = tab
@@ -115,7 +213,7 @@ export function RightPanel(props: Props): React.JSX.Element {
   useEffect(() => {
     if (props.focusEntity) props.onTabChange('entity')
   }, [props.focusEntity, props.onTabChange])
-  const activeGroup = TAB_GROUPS.find((group) => group.tabs.includes(tab)) ?? TAB_GROUPS[0]
+  const activeGroup = groups.find((group) => group.tabs.includes(tab)) ?? groups[0]
   const [lastTabs, setLastTabs] = useState<Partial<Record<TabGroupId, RightTab>>>({})
 
   useEffect(() => {
@@ -129,7 +227,7 @@ export function RightPanel(props: Props): React.JSX.Element {
       <div className="panel-resize-handle" onMouseDown={beginResize} title="Táhni pro změnu šířky panelu" />
       <nav className="panel-nav" aria-label="Herní nástroje">
         <div className="panel-group-row" aria-label="Skupiny nástrojů">
-          {TAB_GROUPS.map((group) => (
+          {groups.map((group) => (
             <button
               key={group.id}
               type="button"
@@ -159,7 +257,11 @@ export function RightPanel(props: Props): React.JSX.Element {
                 aria-controls="right-tabpanel"
                 className={`panel-tab ${tab === t ? 'active' : ''}`}
                 onClick={() => props.onTabChange(t)}
-                title={def.description}
+                title={`${def.description} — táhni pro změnu pořadí`}
+                draggable
+                onDragStart={() => (dragTab.current = t)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => onTabDrop(t)}
               >
                 <span>{def.label}</span>
                 {t === 'assistant' && assistantUnread > 0 && (
@@ -170,6 +272,26 @@ export function RightPanel(props: Props): React.JSX.Element {
               </button>
             )
           })}
+        </div>
+        <div className="panel-layout-row" aria-label="Layouty panelu">
+          {layoutNames.map((name) => (
+            <span key={name} className="layout-chip">
+              <button type="button" className="ghost small-btn" title="Aplikovat layout" onClick={() => applyLayout(name)}>
+                {name}
+              </button>
+              <button
+                type="button"
+                className="ghost small-btn layout-del"
+                title="Smazat layout"
+                onClick={() => deleteLayout(name)}
+              >
+                ✕
+              </button>
+            </span>
+          ))}
+          <button type="button" className="ghost small-btn" title="Uložit aktuální uspořádání jako layout" onClick={saveLayout}>
+            💾 layout
+          </button>
         </div>
       </nav>
       <div className="tab-content" id="right-tabpanel" role="tabpanel" aria-labelledby={`right-tab-${tab}`}>

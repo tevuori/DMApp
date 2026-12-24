@@ -90,6 +90,24 @@ import {
   deleteTranscriptCorrection,
   foldText} from './db'
 import { fetchMonster, monsterToMarkdown, slugFromInput } from './aidedd'
+import {
+  closePlayerWindow,
+  getPlayerState,
+  onPlayerWindowChange,
+  openPlayerWindow,
+  playerWindowOpen,
+  showPlayerState
+} from './playerWindow'
+import {
+  addStickyNote,
+  deleteStickyNote,
+  getCampaignClock,
+  kvGet,
+  kvSet,
+  listStickyNotes,
+  setCampaignClock,
+  updateStickyNote
+} from './db'
 import { assistantRunning, assistantStatus, initAssistantEvents, startAssistant, stopAssistant ,
   assistantHealthCheck
 } from './assistant/sidecar'
@@ -119,7 +137,9 @@ import type {
   PlayerCharacter,
   SettingsSavePayload,
   AssistantHintKind,
-  AssistantHintStatus
+  AssistantHintStatus,
+  PlayerViewState,
+  StickyNote
 } from '../shared/types'
 import { buildContradictionUserPrompt, parseContradictionResponse } from '../shared/canonWorkflow'
 import {
@@ -744,6 +764,76 @@ export function registerIpc(getWindow: () => BrowserWindow | null, ensureWindow?
 
   // --- local audio scan ---
   ipcMain.handle('audio:list', (_e, campaign: string) => scanAudio(campaign))
+
+  // --- player-facing screen ---
+  onPlayerWindowChange(() => {
+    getWindow()?.webContents.send('player:open-changed', playerWindowOpen())
+  })
+  ipcMain.handle('player:open', () => openPlayerWindow())
+  ipcMain.handle('player:close', () => {
+    closePlayerWindow()
+    return true
+  })
+  ipcMain.handle('player:isOpen', () => playerWindowOpen())
+  ipcMain.handle('player:getState', () => getPlayerState())
+  ipcMain.handle('player:show', (_e, state: PlayerViewState) => {
+    if (!state || typeof state !== 'object' || !['idle', 'image', 'initiative', 'text'].includes(state.kind)) {
+      return false
+    }
+    showPlayerState(state)
+    if (!playerWindowOpen()) openPlayerWindow()
+    return true
+  })
+
+  // --- generic key-value store ---
+  ipcMain.handle('kv:get', (_e, key: string) => (typeof key === 'string' ? kvGet(key) : null))
+  ipcMain.handle('kv:set', (_e, key: string, value: string) => {
+    if (typeof key !== 'string' || key.length > 200 || typeof value !== 'string' || value.length > 200_000) {
+      return false
+    }
+    kvSet(key, value)
+    return true
+  })
+
+  // --- campaign clock (timekeeper) ---
+  ipcMain.handle('clock:get', (_e, campaign: string) => getCampaignClock(campaign))
+  ipcMain.handle('clock:set', (_e, campaign: string, minutes: number, epochLabel?: string) => {
+    if (!campaign || !Number.isFinite(minutes)) return null
+    return setCampaignClock(campaign, minutes, typeof epochLabel === 'string' ? epochLabel : undefined)
+  })
+  ipcMain.handle('clock:advance', (_e, campaign: string, deltaMinutes: number, label?: string) => {
+    if (!campaign || !Number.isFinite(deltaMinutes)) return null
+    const cur = getCampaignClock(campaign)
+    const next = setCampaignClock(campaign, cur.minutes + deltaMinutes)
+    // log into the live session log when a session is running — advances are
+    // table events the debrief recap should know about
+    const session = getActiveSession()
+    if (session && session.campaign === campaign && deltaMinutes !== 0) {
+      addSessionEvent(session.id, 'time_advance', label?.trim() || `Herní čas +${deltaMinutes} min`, {
+        delta: deltaMinutes,
+        total: next.minutes
+      })
+    }
+    return next
+  })
+
+  // --- sticky notes ---
+  ipcMain.handle('sticky:list', (_e, campaign: string, fileRel: string): StickyNote[] =>
+    typeof campaign === 'string' ? listStickyNotes(campaign, typeof fileRel === 'string' ? fileRel : '') : []
+  )
+  ipcMain.handle('sticky:add', (_e, campaign: string, fileRel: string, text: string, color: string) => {
+    if (typeof campaign !== 'string' || !campaign || typeof text !== 'string' || !text.trim()) return null
+    const safeColor = ['yellow', 'pink', 'blue', 'green'].includes(color) ? color : 'yellow'
+    return addStickyNote(campaign, typeof fileRel === 'string' ? fileRel : '', text, safeColor)
+  })
+  ipcMain.handle('sticky:update', (_e, id: number, fields: { text?: string; color?: string }) => {
+    if (!Number.isSafeInteger(id)) return false
+    return updateStickyNote(id, fields)
+  })
+  ipcMain.handle('sticky:delete', (_e, id: number) => {
+    if (!Number.isSafeInteger(id)) return false
+    return deleteStickyNote(id)
+  })
 
   // --- Dungeon Revealer live cockpit ---
   // All remote mutations are explicit user actions from DrPanel. This block

@@ -48,7 +48,10 @@ import type {
   TranscriptCorrection,
   AssistantHealthItem,
   RulesIndexStatus,
-  RulesSearchResult
+  RulesSearchResult,
+  CampaignClock,
+  PlayerViewState,
+  StickyNote
 } from '../shared/types'
 import type {
   DrConnectionStatus,
@@ -246,6 +249,22 @@ export interface DmApi extends CopilotApi {
   ): Promise<boolean>
   deleteDiceMacro(id: number): Promise<boolean>
   listAudio(campaign: string): Promise<AudioFile[]>
+  playerOpen(): Promise<boolean>
+  playerClose(): Promise<boolean>
+  playerIsOpen(): Promise<boolean>
+  playerGetState(): Promise<PlayerViewState>
+  playerShow(state: PlayerViewState): Promise<boolean>
+  onPlayerState(cb: (state: PlayerViewState) => void): () => void
+  onPlayerOpenChanged(cb: (open: boolean) => void): () => void
+  kvGet(key: string): Promise<string | null>
+  kvSet(key: string, value: string): Promise<boolean>
+  clockGet(campaign: string): Promise<CampaignClock>
+  clockSet(campaign: string, minutes: number, epochLabel?: string): Promise<CampaignClock | null>
+  clockAdvance(campaign: string, deltaMinutes: number, label?: string): Promise<CampaignClock | null>
+  stickyList(campaign: string, fileRel: string): Promise<StickyNote[]>
+  stickyAdd(campaign: string, fileRel: string, text: string, color: string): Promise<number | null>
+  stickyUpdate(id: number, fields: { text?: string; color?: string }): Promise<boolean>
+  stickyDelete(id: number): Promise<boolean>
   drStatus(): Promise<DrIpcResult<DrConnectionStatus>>
   drListMaps(): Promise<DrIpcResult<DrMapSummary[]>>
   drGetMap(mapId: string): Promise<DrIpcResult<DrMapDetail>>

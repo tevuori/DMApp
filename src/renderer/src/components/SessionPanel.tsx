@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DocMeta, DocScene, Hook, PlayerCharacter, SessionRun } from '../../../shared/types'
 import { SessionLog } from './SessionLog'
+import { TimekeeperCard } from './TimekeeperCard'
 import { parseRecapDraft, serializeSessionEvents, type RecapDraft } from '../lib/sessionRecap'
 import { findSimilarFacts } from '../../../shared/canonWorkflow'
 import { passiveScore } from '../../../shared/partyMath'
@@ -716,6 +717,8 @@ export function SessionPanel({
         )}
       </div>
       {sessionError && <p className="error small">⚠ {sessionError}</p>}
+
+      <TimekeeperCard campaignId={campaignId} />
 
       <div className="session-progress muted small">
         {done}/{sections.length} sekcí

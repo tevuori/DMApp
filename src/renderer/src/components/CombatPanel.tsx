@@ -1434,6 +1434,25 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
               </>
             )}
             {combat.status === 'finished' && <button type="button" onClick={() => startNewCombat()}>Nový boj</button>}
+            <button
+              type="button"
+              className="ghost"
+              title="Projektovat pořadí iniciativy na hráčskou obrazovku (bez HP a poznámek)"
+              onClick={() =>
+                void window.api.playerShow({
+                  kind: 'initiative',
+                  title: combat.name || 'Iniciativa',
+                  round: combat.round,
+                  entries: ordered.map((c) => ({
+                    name: c.name,
+                    active: c.id === combat.activeId,
+                    defeated: c.defeated
+                  }))
+                })
+              }
+            >
+              📺
+            </button>
             <button type="button" className="ghost battle-minimize" onClick={() => setBattleOpen(false)} title="Minimalizovat battle mode (Esc)">
               Minimalizovat
             </button>

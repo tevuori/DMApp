@@ -10,6 +10,7 @@ import { HybridMarkdownEditor } from './components/HybridMarkdownEditor'
 import { Gallery } from './components/Gallery'
 import { RightPanel, type RightTab } from './components/RightPanel'
 import { SettingsModal } from './components/SettingsModal'
+import { StickyNotes } from './components/StickyNotes'
 import { CommandPalette, type PaletteEntry } from './components/CommandPalette'
 import { ShortcutsHelp } from './components/ShortcutsHelp'
 import type { RollEntry } from './components/DicePanel'
@@ -106,6 +107,14 @@ export default function App(): React.JSX.Element {
   const [entities, setEntities] = useState<EntityWithAliases[]>([])
   /** entity focus request for the right panel (klik na highlight) */
   const [focusEntity, setFocusEntity] = useState<{ id: number; ts: number } | null>(null)
+  const [playerOpen, setPlayerOpen] = useState(false)
+  const [playerMenu, setPlayerMenu] = useState(false)
+  const [playerText, setPlayerText] = useState('')
+
+  useEffect(() => {
+    window.api.playerIsOpen().then(setPlayerOpen)
+    return window.api.onPlayerOpenChanged(setPlayerOpen)
+  }, [])
 
   const reloadEntities = useCallback(() => {
     if (!campaignId) {
@@ -407,6 +416,9 @@ export default function App(): React.JSX.Element {
       } else if (key === 's') {
         e.preventDefault()
         setHideSpoilers((v) => !v)
+      } else if (key === 'l') {
+        e.preventDefault()
+        window.dispatchEvent(new Event('dmapp:sticky-new'))
       } else if (key === 'a') {
         // „porad mi teď" — AI assistant advice hint from anywhere; opens the tab
         // so the result is visible even if generation was hotkey-triggered
@@ -689,6 +701,20 @@ export default function App(): React.JSX.Element {
                 Spoilery
               </button>
             </div>
+            <div className="toolbar-group" aria-label="Hráčská obrazovka">
+              <button
+                type="button"
+                className={`${playerOpen ? 'active' : 'ghost'} icon-button`}
+                title="Hráčská obrazovka — spoiler-free projekce pro hráče na druhý display"
+                aria-label="Hráčská obrazovka"
+                onClick={() => {
+                  if (playerOpen) setPlayerMenu((v) => !v)
+                  else void window.api.playerOpen().then(() => setPlayerMenu(true))
+                }}
+              >
+                📺
+              </button>
+            </div>
             <div className="toolbar-group utility-group" aria-label="Nápověda a nastavení">
               <button type="button" className="ghost icon-button" onClick={() => setShortcutsOpen(true)} title="Klávesové zkratky (F1)" aria-label="Klávesové zkratky">
                 ?
@@ -775,7 +801,64 @@ export default function App(): React.JSX.Element {
             </div>
           )}
         </div>
+        <StickyNotes
+          campaignId={campaignId}
+          fileRel={view === 'doc' && file?.kind === 'markdown' ? file.rel : null}
+        />
       </main>
+      {playerMenu && (
+        <div className="player-popover" role="dialog" aria-label="Hráčská obrazovka">
+          <div className="player-popover-head">
+            <strong>📺 Hráčská obrazovka</strong>
+            <button type="button" className="ghost small-btn" onClick={() => setPlayerMenu(false)}>✕</button>
+          </div>
+          <div className="player-popover-row">
+            {playerOpen ? (
+              <>
+                <span className="muted small">okno běží — F11 fullscreen</span>
+                <button type="button" className="small-btn" onClick={() => void window.api.playerShow({ kind: 'idle' })}>
+                  Zhasnout
+                </button>
+                <button
+                  type="button"
+                  className="ghost small-btn"
+                  onClick={() => {
+                    void window.api.playerClose()
+                    setPlayerMenu(false)
+                  }}
+                >
+                  Zavřít
+                </button>
+              </>
+            ) : (
+              <button type="button" className="small-btn" onClick={() => void window.api.playerOpen()}>
+                Otevřít okno pro hráče
+              </button>
+            )}
+          </div>
+          <textarea
+            className="player-popover-text"
+            placeholder="Text pro hráče (read-aloud, handout, popis…)"
+            value={playerText}
+            onChange={(e) => setPlayerText(e.target.value)}
+            rows={3}
+          />
+          <div className="player-popover-row">
+            <button
+              type="button"
+              className="small-btn"
+              disabled={!playerText.trim()}
+              onClick={() => {
+                void window.api.playerShow({ kind: 'text', text: playerText.trim() })
+                setPlayerText('')
+              }}
+            >
+              Projektovat text
+            </button>
+            <span className="muted small">obrázky z Galerie, iniciativa z Boje</span>
+          </div>
+        </div>
+      )}
       <RightPanel
         campaignId={campaignId}
         fileRel={file?.rel ?? null}

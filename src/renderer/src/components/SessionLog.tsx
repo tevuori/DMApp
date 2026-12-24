@@ -26,7 +26,8 @@ const KIND_ICON: Record<SessionEvent['kind'], string> = {
   pc_condition: '🤕',
   combat_start: '⚔',
   combat_end: '🏁',
-  combat_event: '⚔'
+  combat_event: '⚔',
+  time_advance: '⏳'
 }
 
 const QUICK_PREFIXES = ['party jedná s ', 'zabili ', 'získali ', 'důležité: ', 'hook: ']

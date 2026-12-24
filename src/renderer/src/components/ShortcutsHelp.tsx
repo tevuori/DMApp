@@ -19,6 +19,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       ['Ctrl+Shift+P', 'zapnout/vypnout zvýraznění read-aloud'],
       ['Ctrl+Shift+S', 'skrýt/zobrazit spoilery a DM-only sekce'],
       ['Ctrl+Shift+A', 'AI asistent — „porad mi teď" (generuje hint do 🎙 AI ucha)'],
+      ['Ctrl+Shift+L', 'nová nálepka (sticky note) nad dokumentem'],
       ['/', 'zaměřit poznámku běžící session (mimo textová pole)'],
       ['F1 nebo Ctrl+/', 'otevřít/zavřít tuto nápovědu'],
       ['Esc', 'zavřít nápovědu nebo command paletu']

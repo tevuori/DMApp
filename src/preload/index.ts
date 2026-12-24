@@ -62,7 +62,10 @@ import type {
   TranscriptCorrection,
   AssistantHealthItem,
   RulesIndexStatus,
-  RulesSearchResult
+  RulesSearchResult,
+  CampaignClock,
+  PlayerViewState,
+  StickyNote
 } from '../shared/types'
 import type {
   DrConnectionStatus,
@@ -286,6 +289,39 @@ const api = {
   ) => ipcRenderer.invoke('diceMacros:update', id, fields),
   deleteDiceMacro: (id: number) => ipcRenderer.invoke('diceMacros:delete', id),
   listAudio: (campaign: string) => ipcRenderer.invoke('audio:list', campaign),
+  // --- player-facing screen ---
+  playerOpen: (): Promise<boolean> => ipcRenderer.invoke('player:open'),
+  playerClose: () => ipcRenderer.invoke('player:close'),
+  playerIsOpen: (): Promise<boolean> => ipcRenderer.invoke('player:isOpen'),
+  playerGetState: (): Promise<PlayerViewState> => ipcRenderer.invoke('player:getState'),
+  playerShow: (state: PlayerViewState): Promise<boolean> => ipcRenderer.invoke('player:show', state),
+  onPlayerState: (cb: (state: PlayerViewState) => void) => {
+    const handler = (_e: unknown, state: PlayerViewState): void => cb(state)
+    ipcRenderer.on('player:state', handler)
+    return () => ipcRenderer.removeListener('player:state', handler)
+  },
+  onPlayerOpenChanged: (cb: (open: boolean) => void) => {
+    const handler = (_e: unknown, open: boolean): void => cb(open)
+    ipcRenderer.on('player:open-changed', handler)
+    return () => ipcRenderer.removeListener('player:open-changed', handler)
+  },
+  // --- generic kv store ---
+  kvGet: (key: string): Promise<string | null> => ipcRenderer.invoke('kv:get', key),
+  kvSet: (key: string, value: string): Promise<boolean> => ipcRenderer.invoke('kv:set', key, value),
+  // --- campaign clock ---
+  clockGet: (campaign: string): Promise<CampaignClock> => ipcRenderer.invoke('clock:get', campaign),
+  clockSet: (campaign: string, minutes: number, epochLabel?: string): Promise<CampaignClock | null> =>
+    ipcRenderer.invoke('clock:set', campaign, minutes, epochLabel),
+  clockAdvance: (campaign: string, deltaMinutes: number, label?: string): Promise<CampaignClock | null> =>
+    ipcRenderer.invoke('clock:advance', campaign, deltaMinutes, label),
+  // --- sticky notes ---
+  stickyList: (campaign: string, fileRel: string): Promise<StickyNote[]> =>
+    ipcRenderer.invoke('sticky:list', campaign, fileRel),
+  stickyAdd: (campaign: string, fileRel: string, text: string, color: string): Promise<number | null> =>
+    ipcRenderer.invoke('sticky:add', campaign, fileRel, text, color),
+  stickyUpdate: (id: number, fields: { text?: string; color?: string }): Promise<boolean> =>
+    ipcRenderer.invoke('sticky:update', id, fields),
+  stickyDelete: (id: number): Promise<boolean> => ipcRenderer.invoke('sticky:delete', id),
   // --- Dungeon Revealer live cockpit ---
   drStatus: (): Promise<DrIpcResult<DrConnectionStatus>> => ipcRenderer.invoke('dr:status'),
   drListMaps: (): Promise<DrIpcResult<DrMapSummary[]>> => ipcRenderer.invoke('dr:listMaps'),

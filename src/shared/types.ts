@@ -466,6 +466,7 @@ export type SessionEventKind =
   | 'combat_start'
   | 'combat_end'
   | 'combat_event'
+  | 'time_advance'
 
 export type ManualSessionEventKind = Extract<SessionEventKind, 'note' | 'monster_kill'>
 
@@ -656,6 +657,42 @@ export interface CombatEvent {
   text: string
   dataJson?: string
   ts?: string
+}
+
+// ---- player-facing screen (druhé okno pro hráče) ----
+
+/** everything the player window is allowed to see — no HP, AC, notes or DM text */
+export type PlayerViewState =
+  | { kind: 'idle' }
+  | { kind: 'image'; url: string; title?: string }
+  | {
+      kind: 'initiative'
+      title: string
+      round: number
+      entries: { name: string; active: boolean; defeated: boolean }[]
+    }
+  | { kind: 'text'; title?: string; text: string }
+
+// ---- campaign clock / timekeeper ----
+
+export interface CampaignClock {
+  campaign: string
+  /** total in-game minutes elapsed since day 0 of the campaign epoch */
+  minutes: number
+  /** optional label of the epoch/current era shown next to the date */
+  epochLabel: string
+}
+
+// ---- sticky notes ----
+
+export interface StickyNote {
+  id: number
+  campaign: string
+  /** '' = poznámka celé kampaně, jinak vázaná na dokument */
+  fileRel: string
+  text: string
+  color: string
+  createdAt: string
 }
 
 export interface CombatCommit {

@@ -15,6 +15,43 @@ export function LootPanel({ campaignId }: { campaignId: string | null }): React.
   const [note, setNote] = useState('')
   const [showDone, setShowDone] = useState(false)
   const [pcs, setPcs] = useState<string[]>([])
+  const [shopOpen, setShopOpen] = useState(false)
+  const [shopKind, setShopKind] = useState('obchod se zbraněmi')
+  const [shopBusy, setShopBusy] = useState(false)
+  const [shopResult, setShopResult] = useState('')
+  const [shopErr, setShopErr] = useState('')
+
+  const generateShop = async (): Promise<void> => {
+    if (!campaignId || shopBusy) return
+    setShopBusy(true)
+    setShopErr('')
+    setShopResult('')
+    try {
+      const res = await window.api.llmChat([
+        {
+          role: 'system',
+          content:
+            'Jsi generátor obchodů pro českou D&D kampaň. Odpovídej markdown tabulkou ' +
+            '| Předmět | Cena | Poznámka | s 6–10 řádky zboží věcně laděnými podle ' +
+            'typu obchodu. Před tabulku dej jednovětný popis krámku (jméno majitele, ' +
+            'vibe). Ceny v gp/zl.'
+        },
+        {
+          role: 'user',
+          content: `Vytvoř inventář pro: ${shopKind.trim() || 'všeobecný obchod'}. Kampaň: ${campaignId}.`
+        }
+      ])
+      if (!res.ok) {
+        setShopErr(res.error ?? 'LLM požadavek selhal.')
+        return
+      }
+      setShopResult(res.content.trim())
+    } catch (e) {
+      setShopErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setShopBusy(false)
+    }
+  }
 
   const reload = (): void => {
     if (campaignId) window.api.listLoot(campaignId).then(setItems)
@@ -121,6 +158,39 @@ export function LootPanel({ campaignId }: { campaignId: string | null }): React.
           </h4>
           {showDone && done.map(row)}
         </>
+      )}
+
+      <h4 className="panel-h">
+        <button className="ghost small-btn" onClick={() => setShopOpen(!shopOpen)}>
+          {shopOpen ? '▾' : '▸'} 🏪 Generátor obchodu
+        </button>
+      </h4>
+      {shopOpen && (
+        <div className="shop-gen">
+          <div className="shop-gen-form">
+            <input
+              placeholder="typ obchodu (kovář, alchymistka, bazar…)"
+              value={shopKind}
+              onChange={(e) => setShopKind(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void generateShop()}
+            />
+            <button className="small-btn" disabled={shopBusy} onClick={() => void generateShop()}>
+              {shopBusy ? '…' : 'Generovat'}
+            </button>
+          </div>
+          {shopErr && <p className="error small">⚠ {shopErr}</p>}
+          {shopResult && (
+            <>
+              <pre className="shop-gen-result">{shopResult}</pre>
+              <button
+                className="ghost small-btn"
+                onClick={() => void navigator.clipboard.writeText(shopResult)}
+              >
+                📋 Kopírovat markdown
+              </button>
+            </>
+          )}
+        </div>
       )}
     </div>
   )
