@@ -14,8 +14,10 @@ import { StickyNotes } from './components/StickyNotes'
 import { CommandPalette, type PaletteEntry } from './components/CommandPalette'
 import { ShortcutsHelp } from './components/ShortcutsHelp'
 import type { RollEntry } from './components/DicePanel'
+import { DiceRollOverlay, type DiceAnimation } from './components/DiceRollOverlay'
 
 let rollId = 0
+let diceAnimationId = 0
 
 const HINT_KIND_TOAST_LABEL: Record<string, string> = {
   readaloud: '📖 AI hint: read-aloud',
@@ -90,6 +92,7 @@ export default function App(): React.JSX.Element {
   const [splitPreview, setSplitPreview] = useState(true)
   const [editorMode, setEditorMode] = useState<'hybrid' | 'source'>('hybrid')
   const [rolls, setRolls] = useState<RollEntry[]>([])
+  const [diceAnimations, setDiceAnimations] = useState<DiceAnimation[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [llmReady, setLlmReady] = useState(false)
   const [aiApprovals, setAiApprovals] = useState<AiApprovalRequest[]>([])
@@ -318,6 +321,14 @@ export default function App(): React.JSX.Element {
     }
     setRolls((r) => [entry, ...r].slice(0, 100))
     window.api.logRoll({ expression, total, detail, label })
+  }, [])
+
+  const onDiceRoll = useCallback((animation: Omit<DiceAnimation, 'id'>) => {
+    setDiceAnimations((queue) => [...queue, { ...animation, id: ++diceAnimationId }])
+  }, [])
+
+  const finishDiceAnimation = useCallback(() => {
+    setDiceAnimations((queue) => queue.slice(1))
   }, [])
 
   const quickRoll = useCallback((): void => {
@@ -867,6 +878,7 @@ export default function App(): React.JSX.Element {
         docName={file?.name ?? ''}
         rolls={rolls}
         onRoll={onRoll}
+        onDiceRoll={onDiceRoll}
         onClearRolls={() => setRolls([])}
         llmReady={llmReady}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -932,6 +944,7 @@ export default function App(): React.JSX.Element {
           </button>
         </div>
       )}
+      <DiceRollOverlay animation={diceAnimations[0] ?? null} onComplete={finishDiceAnimation} />
     </div>
   )
 }

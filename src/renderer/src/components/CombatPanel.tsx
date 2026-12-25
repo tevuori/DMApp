@@ -35,6 +35,7 @@ import {
 } from '../lib/combatImport'
 import { rollDice, type RollResult } from '../lib/dice'
 import { drVisibilitySkipSummary, planDrCombatVisibility } from '../lib/drCombatSync'
+import type { DiceAnimation } from './DiceRollOverlay'
 
 interface Props {
   campaignId: string | null
@@ -42,6 +43,7 @@ interface Props {
   docMeta: DocMeta | null
   docContent: string
   onRoll: (expression: string, total: number, detail: string, label: string) => void
+  onDiceRoll: (animation: Omit<DiceAnimation, 'id'>) => void
 }
 
 interface PendingHit {
@@ -138,7 +140,7 @@ function eventNumber(data: Record<string, unknown>, keys: string[]): number | nu
   return null
 }
 
-export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }: Props): React.JSX.Element {
+export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll, onDiceRoll }: Props): React.JSX.Element {
   const [combat, setCombat] = useState<CombatState | null>(null)
   const combatRef = useRef<CombatState | null>(null)
   const commitChain = useRef<Promise<void>>(Promise.resolve())
@@ -276,10 +278,20 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
     return newCombat(campaignId ?? '', fileRel ?? '')
   }
 
-  const roll = (expr: string, label: string, kind: BattleRollKind = 'other'): RollResult | null => {
+  const roll = (expr: string, label: string, kind: BattleRollKind = 'other', animate = true): RollResult | null => {
     const r = rollDice(expr)
     if (!r) return null
     onRoll(r.expression, r.total, r.detail, label)
+    if (animate && (kind === 'initiative' || kind === 'damage') && r.rolls.length) {
+      onDiceRoll({
+        kind,
+        expression: r.expression,
+        total: r.total,
+        detail: r.detail,
+        label,
+        dice: r.rolls.map((value) => ({ sides: r.sides, value }))
+      })
+    }
     const entry: BattleRollEntry = {
       id: ++battleRollId.current,
       kind,
@@ -477,7 +489,8 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
   }
 
   const rollMissingInitiatives = async (
-    include: (c: Combatant) => boolean = () => true
+    include: (c: Combatant) => boolean = () => true,
+    animate = true
   ): Promise<CombatState | null> => {
     const initial = combatRef.current
     if (!initial) return null
@@ -487,7 +500,7 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
     for (const original of initial.combatants) {
       const current = state.combatants.find((c) => c.id === original.id)
       if (!current || current.initiative !== null || !include(current)) continue
-      const r = roll(dexInitiativeExpr(current.dexMod), `${current.name} — iniciativa`, 'initiative')
+      const r = roll(dexInitiativeExpr(current.dexMod), `${current.name} — iniciativa`, 'initiative', animate)
       if (!r) continue
       const next = { ...current, initiative: r.total }
       state = replaceCombatant(state, next)
@@ -548,7 +561,7 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll }
       if (!(await flushInitiativeDrafts())) return
       const current = combatRef.current
       if (!current || current.combatants.length === 0) return
-      const rolled = (await rollAllInitiatives()) ?? current
+      const rolled = (await rollMissingInitiatives(() => true, false)) ?? current
       await commitMutation(startCombat(rolled))
       setNotice('')
     } finally {
