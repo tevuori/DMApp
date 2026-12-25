@@ -15,6 +15,7 @@ import { EncounterPanel } from './EncounterPanel'
 import { AudioPanel } from './AudioPanel'
 import { AssistantPanel } from './AssistantPanel'
 import { DrPanel } from './DrPanel'
+import type { DiceAnimation } from './DiceRollOverlay'
 
 export type RightTab = 'session' | 'combat' | 'encounter' | 'dice' | 'dr' | 'monster' | 'npc' | 'party' | 'entity' | 'canon' | 'loot' | 'assets' | 'audio' | 'chat' | 'assistant'
 
@@ -58,6 +59,7 @@ interface Props {
   docName: string
   rolls: RollEntry[]
   onRoll: (expression: string, total: number, detail: string, label: string) => void
+  onDiceRoll: (animation: Omit<DiceAnimation, 'id'>) => void
   onClearRolls: () => void
   llmReady: boolean
   onOpenSettings: () => void
@@ -312,6 +314,7 @@ export function RightPanel(props: Props): React.JSX.Element {
             docMeta={props.docMeta}
             docContent={props.docContent}
             onRoll={props.onRoll}
+            onDiceRoll={props.onDiceRoll}
           />
         )}
         {tab === 'encounter' && (

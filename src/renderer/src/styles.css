@@ -2560,6 +2560,212 @@ button.danger:hover { background: #4d2824; }
   }
 }
 
+/* ---------- table polish + dice roll reveal ---------- */
+:root {
+  --bg: #100f0e;
+  --bg-panel: #191715;
+  --bg-elev: #24211d;
+  --bg-hover: #302a21;
+  --border: #39332b;
+  --accent: #e0bb58;
+}
+
+button {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset;
+}
+button:hover:not(:disabled) {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+}
+input, textarea, select {
+  background-color: rgba(11, 10, 9, 0.76);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+.sidebar, .right-panel {
+  background:
+    linear-gradient(160deg, rgba(224, 187, 88, 0.035), transparent 30%),
+    var(--bg-panel);
+}
+.toolbar {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
+}
+.sidebar-nav button, .panel-tab, .file-item, .combatant-row, .battle-order-row, .battle-roll-entry {
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+.file-item:hover, .panel-tab:hover:not(.active), .sidebar-nav button:hover:not(.active) {
+  transform: translateX(2px);
+}
+.panel-group-row, .toolbar-group {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset, 0 6px 18px rgba(0, 0, 0, 0.08);
+}
+.roll-entry, .combatant-row, .battle-active-panel, .battle-outcome-card {
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.12);
+}
+
+.dice-roll-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at center, rgba(18, 15, 11, 0.34), rgba(8, 7, 6, 0.8));
+  backdrop-filter: blur(7px);
+  animation: dice-overlay-in 180ms ease-out both;
+}
+.dice-roll-card {
+  width: min(390px, 100%);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  padding: 24px 28px 16px;
+  border: 1px solid rgba(224, 187, 88, 0.54);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 50% 43%, rgba(194, 147, 57, 0.14), transparent 58%),
+    linear-gradient(145deg, rgba(41, 35, 27, 0.98), rgba(20, 18, 16, 0.98));
+  box-shadow: 0 26px 100px rgba(0, 0, 0, 0.7), 0 0 50px rgba(201, 162, 39, 0.1), inset 0 1px rgba(255, 255, 255, 0.06);
+  animation: dice-card-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.dice-roll-kicker {
+  color: var(--accent);
+  font-size: 0.68em;
+  font-weight: 850;
+  letter-spacing: 0.19em;
+  text-transform: uppercase;
+}
+.dice-roll-label {
+  max-width: 100%;
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 0.82em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dice-roll-dice {
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  perspective: 800px;
+}
+.dice-roll-die {
+  position: relative;
+  width: 120px;
+  flex: none;
+  filter: drop-shadow(0 13px 10px rgba(0, 0, 0, 0.56));
+  transform-style: preserve-3d;
+  animation: dice-tumble 1450ms cubic-bezier(0.16, 0.72, 0.24, 1) both;
+  animation-delay: calc(var(--die-index, 0) * 65ms);
+}
+.dice-roll-die svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.die-outline {
+  fill: url(#die-shell);
+  stroke: #f1d47e;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.die-facet { stroke: rgba(255, 236, 174, 0.3); stroke-width: 0.8; }
+.die-facet-0 { fill: #c99c41; }
+.die-facet-1 { fill: #f1d47e; }
+.die-facet-2 { fill: #9d742d; }
+.die-facet-3 { fill: #ddb653; }
+.die-facet-4 { fill: #7a5926; }
+.die-facet-5 { fill: #aa7c30; }
+.die-edge {
+  fill: none;
+  stroke: rgba(255, 237, 183, 0.68);
+  stroke-width: 1.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.die-face-value {
+  fill: #21190d;
+  font: 800 25px Georgia, serif;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.dice-roll-sides {
+  position: absolute;
+  right: 8px;
+  bottom: 18px;
+  color: rgba(43, 31, 13, 0.72);
+  font: 700 11px var(--mono);
+  transform: rotate(-8deg);
+}
+.dice-roll-more {
+  align-self: flex-end;
+  margin: 0 4px 26px -8px;
+  color: var(--text-dim);
+  font: 700 0.75em var(--mono);
+}
+.dice-roll-result {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid rgba(224, 187, 88, 0.2);
+  padding-top: 10px;
+}
+.dice-roll-result span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font: 0.68em var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dice-roll-result strong {
+  color: var(--accent);
+  font: 800 1.65em var(--mono);
+  text-shadow: 0 0 20px rgba(224, 187, 88, 0.22);
+}
+.dice-roll-overlay.kind-damage .dice-roll-kicker,
+.dice-roll-overlay.kind-damage .dice-roll-result strong { color: #e59a87; }
+.dice-roll-skip {
+  min-height: auto;
+  margin-top: 10px;
+  border: 0;
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.7em;
+  opacity: 0.72;
+}
+.dice-roll-skip:hover:not(:disabled) { background: transparent; color: var(--text); opacity: 1; box-shadow: none; }
+
+@keyframes dice-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dice-card-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dice-tumble {
+  0% { opacity: 0; transform: translateY(-86px) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(0.58); }
+  52% { opacity: 1; transform: translateY(10px) rotateX(670deg) rotateY(390deg) rotateZ(145deg) scale(1.12); }
+  72% { transform: translateY(-8px) rotateX(765deg) rotateY(495deg) rotateZ(175deg) scale(0.98); }
+  100% { opacity: 1; transform: translateY(0) rotateX(720deg) rotateY(540deg) rotateZ(180deg) scale(1); }
+}
+
+@media (max-width: 520px) {
+  .dice-roll-card { padding: 20px 18px 14px; }
+  .dice-roll-die { width: 100px; }
+  .dice-roll-dice { min-height: 128px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dice-roll-overlay, .dice-roll-card, .dice-roll-die { animation-duration: 0.01ms; }
+}
+
 /* ---------- hybrid markdown editor ---------- */
 .hybrid-editor {
   max-width: 920px;
