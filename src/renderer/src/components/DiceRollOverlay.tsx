@@ -1,8 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useId } from 'react'
 
 export interface DiceAnimation {
   id: number
-  kind: 'initiative' | 'damage'
+  kind: 'initiative' | 'damage' | 'roll'
   expression: string
   total: number
   detail: string
@@ -16,6 +16,7 @@ interface Props {
 }
 
 function AnimatedDie({ sides, value, index }: { sides: number; value: number; index: number }): React.JSX.Element {
+  const gradientId = useId()
   const shape = sides === 6
     ? {
         outline: 'M50 5 94 30 94 80 50 105 6 80 6 30Z',
@@ -55,12 +56,12 @@ function AnimatedDie({ sides, value, index }: { sides: number; value: number; in
     <div className="dice-roll-die" style={{ '--die-index': index } as React.CSSProperties} aria-label={`d${sides}: ${value}`}>
       <svg viewBox="0 0 100 110" role="img" aria-hidden="true">
         <defs>
-          <linearGradient id="die-shell" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#f3d77d" />
             <stop offset="1" stopColor="#8a6223" />
           </linearGradient>
         </defs>
-        <path className="die-outline" d={shape.outline} />
+        <path className="die-outline" fill={`url(#${gradientId})`} d={shape.outline} />
         {shape.facets.map((facet, facetIndex) => (
           <path key={facetIndex} className={`die-facet facet-${facetIndex}`} d={facet} />
         ))}
@@ -84,7 +85,7 @@ export function DiceRollOverlay({ animation, onComplete }: Props): React.JSX.Ele
   return (
     <div className={`dice-roll-overlay kind-${animation.kind}`} role="status" aria-live="assertive">
       <div className="dice-roll-card" key={animation.id}>
-        <div className="dice-roll-kicker">{animation.kind === 'initiative' ? 'Iniciativa' : 'Damage'}</div>
+        <div className="dice-roll-kicker">{animation.kind === 'initiative' ? 'Iniciativa' : animation.kind === 'damage' ? 'Damage' : 'Hod kostkami'}</div>
         <div className="dice-roll-label">{animation.label}</div>
         <div className="dice-roll-dice">
           {animation.dice.slice(0, 3).map((die, index) => (

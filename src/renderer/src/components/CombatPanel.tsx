@@ -42,7 +42,7 @@ interface Props {
   fileRel: string | null
   docMeta: DocMeta | null
   docContent: string
-  onRoll: (expression: string, total: number, detail: string, label: string) => void
+  onRoll: (expression: string, total: number, detail: string, label: string, animate?: boolean) => void
   onDiceRoll: (animation: Omit<DiceAnimation, 'id'>) => void
 }
 
@@ -281,10 +281,10 @@ export function CombatPanel({ campaignId, fileRel, docMeta, docContent, onRoll, 
   const roll = (expr: string, label: string, kind: BattleRollKind = 'other', animate = true): RollResult | null => {
     const r = rollDice(expr)
     if (!r) return null
-    onRoll(r.expression, r.total, r.detail, label)
-    if (animate && (kind === 'initiative' || kind === 'damage') && r.rolls.length) {
+    onRoll(r.expression, r.total, r.detail, label, false)
+    if (animate && r.rolls.length) {
       onDiceRoll({
-        kind,
+        kind: kind === 'initiative' || kind === 'damage' ? kind : 'roll',
         expression: r.expression,
         total: r.total,
         detail: r.detail,

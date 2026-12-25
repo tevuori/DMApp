@@ -3,6 +3,7 @@ import type { AiApprovalRequest, AssistantHintCreatedEvent, Campaign, CampaignFi
 import { parseDocMeta, slugify } from './lib/markdown'
 import { dfileUrl } from './lib/dfile'
 import { rollDice } from './lib/dice'
+import { animationDice } from './lib/diceAnimation'
 import { stripDmOnlySections } from './lib/recapExport'
 import { Sidebar } from './components/Sidebar'
 import { MarkdownView } from './components/MarkdownView'
@@ -310,7 +311,7 @@ export default function App(): React.JSX.Element {
     return idx > 0 ? file.abs.slice(0, idx) : file.abs
   }, [file])
 
-  const onRoll = useCallback((expression: string, total: number, detail: string, label: string) => {
+  const onRoll = useCallback((expression: string, total: number, detail: string, label: string, animate = true) => {
     const entry: RollEntry = {
       id: ++rollId,
       expression,
@@ -320,11 +321,17 @@ export default function App(): React.JSX.Element {
       time: new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     }
     setRolls((r) => [entry, ...r].slice(0, 100))
+    const dice = animate ? animationDice(expression, detail) : []
+    if (dice.length) {
+      const animation: DiceAnimation = { id: ++diceAnimationId, kind: 'roll', expression, total, detail, label, dice }
+      setDiceAnimations((queue) => [...queue, animation])
+    }
     window.api.logRoll({ expression, total, detail, label })
   }, [])
 
   const onDiceRoll = useCallback((animation: Omit<DiceAnimation, 'id'>) => {
-    setDiceAnimations((queue) => [...queue, { ...animation, id: ++diceAnimationId }])
+    const entry = { ...animation, id: ++diceAnimationId }
+    setDiceAnimations((queue) => [...queue, entry])
   }, [])
 
   const finishDiceAnimation = useCallback(() => {
